@@ -41,6 +41,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 from urllib.parse import urlparse
 
@@ -386,6 +387,18 @@ class Owners:
         return result
 
 
+def same_value(old, new):
+    """True when a stored value equals the value we would write (floats compared loosely)."""
+    if old is None or new is None:
+        return old is None and new is None
+    if isinstance(old, (float, Decimal)) or isinstance(new, (float, Decimal)):
+        try:
+            return abs(float(old) - float(new)) < 1e-9
+        except (TypeError, ValueError):
+            return False
+    return str(old) == str(new)
+
+
 def with_ids(table, rows):
     """Give new rows explicit ids. The live alias, landlord and property tables have
     no id sequence, so ids continue from the current maximum."""
@@ -459,6 +472,7 @@ def refresh(args):
             id_of_parcel[parcel_id] = pid
             before_group_of_parcel[parcel_id] = group_id
     before_parcels_per_group = Counter(before_group_of_parcel.values())
+    current_row = {r._mapping["id"]: dict(r._mapping) for r in session.execute(select(prop_t))}
 
     # Which parcels
     stats = Counter()
@@ -566,7 +580,7 @@ def refresh(args):
         new_landlords.append({"name": name, "address": mail, "group_id": group_id})
 
     # Property rows
-    inserts, updates, changed_parcels = [], [], []
+    inserts, updates, changed_parcels, changed_rows = [], [], [], []
     no_coords = 0
     for p, group_id, shown in assignments:
         parcel_id = p["parcel_id"]
@@ -591,6 +605,9 @@ def refresh(args):
         if parcel_id in id_of_parcel:
             values["id"] = id_of_parcel[parcel_id]
             updates.append(values)
+            old = current_row.get(values["id"], {})
+            if any(not same_value(old.get(k), v) for k, v in values.items()):
+                changed_rows.append(values)
             old_group = before_group_of_parcel.get(parcel_id)
             if old_group != group_id:
                 changed_parcels.append({"parcel_id": parcel_id, "address": address,
@@ -611,11 +628,11 @@ def refresh(args):
         session.execute(insert(landlord_t), with_ids(landlord_t, new_landlords))
     if alias_inserts:
         session.execute(insert(alias_t), with_ids(alias_t, alias_inserts))
-    if updates:
-        cols = [k for k in updates[0] if k != "id"]
+    if changed_rows:
+        cols = [k for k in changed_rows[0] if k != "id"]
         stmt = update(prop_t).where(prop_t.c.id == bindparam("_id")).values({c: bindparam("_" + c) for c in cols})
-        for i in range(0, len(updates), 2000):
-            session.execute(stmt, [{"_" + k: v for k, v in u.items()} for u in updates[i:i + 2000]])
+        for i in range(0, len(changed_rows), 2000):
+            session.execute(stmt, [{"_" + k: v for k, v in u.items()} for u in changed_rows[i:i + 2000]])
     if inserts:
         session.execute(insert(prop_t), with_ids(prop_t, inserts))
     removed_ids = [r["property_id"] for r in removed] + duplicate_ids
@@ -730,8 +747,8 @@ def refresh(args):
     ] + ["  %-36s %d" % (k + ":", v) for k, v in sorted(stats.items())] + [
         "Most common uses left out:  " + ", ".join("%s %d" % kv for kv in left_out_uses.most_common(8)),
         "Parcels on site before:     %d" % len(before_group_of_parcel),
-        "Parcels on site after:      %d (%d updated, %d added, %d removed)" % (
-            len(updates) + len(inserts), len(updates), len(inserts), len(removed)),
+        "Parcels on site after:      %d (%d kept, %d of them with changed values, %d added, %d removed)" % (
+            len(updates) + len(inserts), len(updates), len(changed_rows), len(inserts), len(removed)),
         "  removed because not residential: %d; not in file: %d" % (
             sum(1 for r in removed if r["reason"] != "not in file"),
             sum(1 for r in removed if r["reason"] == "not in file")),

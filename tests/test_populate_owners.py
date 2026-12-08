@@ -152,3 +152,16 @@ def test_dry_run_changes_nothing(setup):
         assert Property.query.count() == 4
         assert Alias.query.count() == 2
         assert Landlord.query.count() == 2
+
+
+def test_second_run_changes_nothing(setup):
+    with app_module.app.app_context():
+        po.refresh(setup)
+        db.session.commit()
+        counts = (Property.query.count(), Alias.query.count(), Landlord.query.count())
+        po.refresh(setup)
+        db.session.commit()
+        assert (Property.query.count(), Alias.query.count(), Landlord.query.count()) == counts
+        summary = open(os.path.join(setup.report_dir, "impact-summary.txt")).read()
+        assert "0 of them with changed values, 0 added, 0 removed" in summary
+        assert "Parcels whose owner group changed: 0" in summary
