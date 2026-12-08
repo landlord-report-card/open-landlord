@@ -96,3 +96,13 @@ class Property(db.Model):
     def as_dict(self):
        return {c.name: getattr(self, c.name) for c in self.__table__.columns}
 
+
+
+class DataLoad(db.Model):
+    """One row each time a dataset is loaded, so the site can show when data was last updated."""
+    __tablename__ = "data_load"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    dataset = db.Column(db.String(80), nullable=False)
+    loaded_at = db.Column(db.DateTime(), nullable=False)
+    row_count = db.Column(db.Integer)
+    source = db.Column(db.String(256))
