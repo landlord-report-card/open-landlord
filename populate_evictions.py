@@ -10,6 +10,7 @@ load anyway after reading the summary.
 """
 import argparse
 import csv
+import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -77,6 +78,36 @@ def read_evictions(filename):
 		return evictions, stats
 
 
+def name_key(name):
+	"""Same key the sheet uses: capitals, letters and numbers only."""
+	return re.sub(r"[^0-9A-Za-z]", "", name or "").upper()
+
+
+def resolve_site_spellings(evictions, aliases):
+	"""Point each matched owner at the site's own spelling of the same name.
+
+	The site links evictions to landlords by exact alias name, so "Redway Properties, LLC"
+	in the sheet would miss "Redway Properties LLC" on the site. When the owner's key
+	matches site aliases that all belong to one landlord group, use one of those aliases.
+	aliases: list of (name, group_id). Returns the number of cases respelled.
+	"""
+	names = {name for name, _ in aliases}
+	by_key = {}
+	for name, group_id in aliases:
+		by_key.setdefault(name_key(name), []).append((name, group_id))
+
+	respelled = 0
+	for e in evictions:
+		owner = e["matched_name"]
+		if not owner or owner in names:
+			continue
+		candidates = by_key.get(name_key(owner), [])
+		if candidates and len({g for _, g in candidates}) == 1:
+			e["matched_name"] = sorted(n for n, _ in candidates)[0]
+			respelled += 1
+	return respelled
+
+
 def summarize(evictions, stats, existing_count, alias_names):
 	"""Return (summary lines, list of failed checks)."""
 	total = len(evictions)
@@ -90,6 +121,7 @@ def summarize(evictions, stats, existing_count, alias_names):
 		"Cases already loaded:      %d" % existing_count,
 		"Cases with a matched owner: %d (%.0f%%)" % (len(matched), 100.0 * len(matched) / total if total else 0),
 		"Matched owners not on site: %d owners, %d cases" % (len(unknown_owners), len(unknown_owner_cases)),
+		"Respelled to site spelling: %d cases" % stats["respelled"],
 		"Duplicate case IDs skipped: %d" % stats["duplicate_caseid"],
 		"Rows with no case ID:      %d" % stats["blank_caseid"],
 		"Unreadable dates:          %d" % stats["unreadable_date"],
@@ -142,7 +174,9 @@ def main():
 	with app.app_context():
 		DataLoad.__table__.create(db.engine, checkfirst=True)
 		existing_count = db.session.query(Eviction).count()
-		alias_names = {name for (name,) in db.session.query(Alias.name)}
+		aliases = db.session.query(Alias.name, Alias.group_id).all()
+		alias_names = {name for name, _ in aliases}
+		stats["respelled"] = resolve_site_spellings(evictions, aliases)
 
 		lines, failures = summarize(evictions, stats, existing_count, alias_names)
 		print("\n".join(lines))
