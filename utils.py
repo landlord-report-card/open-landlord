@@ -266,7 +266,7 @@ def get_city_average_stats():
 
 
 def replace_ordinals(text):
-    match = re.search('((\d+)(st|nd|rd|th))', text) 
+    match = re.search(r'((\d+)(st|nd|rd|th))', text) 
     
     if match != None: 
         number = int(match.group(2))
@@ -314,44 +314,66 @@ def get_unsafe_unfit_properties(landlord_id):
     return Property.query.filter(Property.owner_id == landlord_id).filter(Property.unsafe_unfit_count > 0).all()
 
 
-def sort_landlords_by_grade(sort_direction, page_number, page_size):
+TOP_LANDLORD_SORT_KEYS = {
+    "name", "address", "id", "property_count", "unit_count", "code_violations_count",
+    "eviction_count", "tenant_complaints_count", "police_incidents_count", "grade",
+}
+
+
+def get_property_counts_by_group_id():
+    rows = Property.query.with_entities(Property.group_id, func.count(Property.id)).group_by(Property.group_id).all()
+    return {group_id: count for group_id, count in rows}
+
+
+def get_all_landlords_with_grades():
+    """Every landlord with the counts and grade shown on the top landlords page.
+
+    Counts come from one grouped query per dataset rather than one query per landlord.
+    """
+    city_stats = get_city_average_stats()
+    units = get_all_landlords_with_unit_count()
+    evictions = dict(get_all_evictions_by_group_id())
+    violations = dict(get_all_code_violations_by_group_id())
+    property_counts = get_property_counts_by_group_id()
+
     landlord_list = []
-    landlord_objects = Landlord.query.all()
-    city_stats = utils.get_city_average_stats()
+    for landlord in Landlord.query.all():
+        row = landlord.as_dict()
+        group_id = row["group_id"]
+        unit_count = units.get(group_id)
+        eviction_count = evictions.get(group_id, 0)
+        violation_count = violations.get(group_id, 0)
+        denominator = unit_count or 1
 
-    for landlord in landlord_objects:
-        landlord = landlord.as_dict()
-        grades = utils.add_grade_and_color(landlord, city_stats)
-        grades.update(utils.calculate_landlord_score(grades))
+        stats = {
+            "evictions_per_unit": eviction_count / denominator,
+            "code_violations_per_unit": violation_count / denominator,
+        }
+        add_grade_and_color(stats, city_stats)
+        row.update({
+            "property_count": property_counts.get(group_id, 0),
+            "unit_count": unit_count,
+            "code_violations_count": violation_count,
+            "eviction_count": eviction_count,
+            "tenant_complaints_count": None,
+            "police_incidents_count": None,
+            "grade": calculate_landlord_score(stats)["grade"],
+        })
+        landlord_list.append(row)
+    return landlord_list
 
-        landlord["grade"] = grades["grade"]
-        landlord_list.append(landlord)
 
-    reverse = False if sort_direction == "asc" else True
-    landlord_list.sort(key=lambda x: x["grade"], reverse=reverse)
-
-    first_result = (page_number-1) * page_size
-    return PaginatedResults(landlord_list[first_result:first_result + page_size], len(landlord_list))
-
-
-# TODO: Fix this function
 def get_ranked_landlords(sort_by, sort_direction, page_number, page_size):
-    if sort_by == "grade":
-        return sort_landlords_by_grade(sort_direction, page_number, page_size)
+    if sort_by not in TOP_LANDLORD_SORT_KEYS:
+        sort_by = constants.DEFAULT_SORT_BY
+    landlord_list = get_all_landlords_with_grades()
 
-    ranking_criteria = getattr(Landlord, sort_by)
-    if sort_direction == "asc":
-        results = Landlord.query.order_by(ranking_criteria.is_(None), ranking_criteria.asc()).paginate(page_number, page_size)
-    else:
-        results = Landlord.query.order_by(ranking_criteria.is_(None), ranking_criteria.desc()).paginate(page_number, page_size)
-    landlord_list = []
-    city_stats = utils.get_city_average_stats()
-    for landlord in results.items:
-        landlord = landlord.as_dict()
-        grades = utils.add_grade_and_color(landlord, city_stats)
-        grades.update(utils.calculate_landlord_score(grades))
+    # Landlords without a value for the sort column go last in either direction.
+    with_value = [row for row in landlord_list if row[sort_by] is not None]
+    without_value = [row for row in landlord_list if row[sort_by] is None]
+    with_value.sort(key=lambda row: row[sort_by], reverse=(sort_direction != "asc"))
+    ranked = with_value + without_value
 
-        landlord["grade"] = grades["grade"]
-        landlord_list.append(landlord)
-
-    return PaginatedResults(landlord_list, results.total)
+    page_number = max(page_number, 1)
+    first_result = (page_number - 1) * page_size
+    return PaginatedResults(ranked[first_result:first_result + page_size], len(ranked))
