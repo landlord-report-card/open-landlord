@@ -8,6 +8,10 @@ on:
 jobs:
   run-script:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Needed by the keepalive step below.
+      actions: write
 
     steps:
       - uses: actions/checkout@v4
@@ -23,10 +27,14 @@ jobs:
       - name: Set environment variables
         run: echo "LANDLORD_DATABASE_URI=${{ secrets.LANDLORD_DATABASE_URI }}" >> $GITHUB_ENV
 
-      - name: Debug DB URI
-        run: |
-          echo "URI exists:"
-          echo "$LANDLORD_DATABASE_URI"
-
       - name: Run data script
         run: python extract-and-populate-code-cases.py
+
+      # GitHub disables scheduled workflows in public repos after 60 days
+      # without repo activity. Re-enabling the workflow through the API on each
+      # run resets that clock, so the pull keeps running without commits.
+      - name: Keep scheduled workflow alive
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/run_data.yml/enable"
