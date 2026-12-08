@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import axios from 'axios';
 import {
   MDBFooter,
   MDBContainer,
@@ -6,7 +7,25 @@ import {
 } from 'mdb-react-ui-kit';
 
 
+const DATASET_LABELS = { evictions: 'Evictions', code_cases: 'Code cases' };
+
+function formatDay(iso) {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 export default function Footer() {
+  const [datasets, setDatasets] = useState({});
+
+  useEffect(() => {
+    axios.get('/api/status')
+      .then((response) => setDatasets(response.data.datasets || {}))
+      .catch(() => setDatasets({}));
+  }, []);
+
+  const updated = Object.keys(DATASET_LABELS)
+    .filter((key) => datasets[key] && datasets[key].loaded_at)
+    .map((key) => DATASET_LABELS[key] + ' updated ' + formatDay(datasets[key].loaded_at));
+
   return (
     <>
     <MDBFooter bgColor='light' className='text-center text-lg-left'>
@@ -20,6 +39,7 @@ export default function Footer() {
                   You should not rely on this information for any business, legal, or other decision. 
                   The Albany Landlord Report Card is not responsible for and disclaims responsibility for any losses or damages, directly or otherwise, which may result from the use of this data. 
             </p>
+            {updated.length > 0 && <p className='data-updated'>{updated.join(' · ')}</p>}
         </MDBRow>
       </MDBContainer>
 
