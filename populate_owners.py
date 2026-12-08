@@ -45,7 +45,7 @@ from hashlib import sha256
 from urllib.parse import urlparse
 
 import usaddress
-from sqlalchemy import Integer, MetaData, Table, bindparam, delete, insert, select, text, update
+from sqlalchemy import Integer, MetaData, Table, bindparam, delete, func, insert, select, text, update
 
 import constants
 import utils
@@ -221,13 +221,18 @@ def normalize(row, kind):
     }
 
 
-def read_groupings(filename):
-    """key -> group_id from the 2023 groupings file (first one wins when a key repeats)."""
-    by_key = {}
+def read_groupings(filename, strict=False):
+    """key -> group_id from the 2023 groupings file (first one wins when a key repeats).
+    strict=True leaves out groups that hold differently spelled names (more than one key),
+    so a new owner never joins other names without a person confirming it."""
+    by_key, keys_in_group = {}, defaultdict(set)
     if filename and os.path.exists(filename):
         with open(filename, "r", encoding="utf-8-sig", newline="") as file:
             for row in csv.DictReader(file):
                 by_key.setdefault(name_key(row["name"]), row["group_id"])
+                keys_in_group[row["group_id"]].add(name_key(row["name"]))
+    if strict:
+        by_key = {k: g for k, g in by_key.items() if len(keys_in_group[g]) == 1}
     return by_key
 
 
@@ -293,7 +298,7 @@ def eviction_links():
     """{eviction id: (group_id, case_date)} for every case that links to an alias."""
     rows = db.session.query(Eviction.id, Alias.group_id, Eviction.case_date) \
         .join(Alias, Alias.name == Eviction.matched_name)
-    return {r[0]: (r[1], r[2]) for r in rows}
+    return {r[0]: (r[1], as_datetime(r[2])) for r in rows}
 
 
 def all_grades(count_unlinked):
@@ -381,6 +386,26 @@ class Owners:
         return result
 
 
+def with_ids(table, rows):
+    """Give new rows explicit ids. The live alias, landlord and property tables have
+    no id sequence, so ids continue from the current maximum."""
+    if not rows or "id" not in table.c:
+        return rows
+    next_id = (db.session.execute(select(func.max(table.c.id))).scalar() or 0) + 1
+    out = []
+    for n, row in enumerate(rows):
+        row = dict(row)
+        row["id"] = next_id + n
+        out.append(row)
+    return out
+
+
+def as_datetime(value):
+    if value is None or isinstance(value, datetime):
+        return value
+    return datetime(value.year, value.month, value.day)
+
+
 def write_csv(path, rows, fields):
     with open(path, "w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
@@ -396,7 +421,7 @@ def letter_counts(grades):
 def refresh(args):
     raw_rows, kind = read_rows(args.parcels)
     parcels = [normalize(r, kind) for r in raw_rows]
-    groupings = read_groupings(args.groupings)
+    groupings = read_groupings(args.groupings, strict=args.strict_groupings)
     coords, geocoded_zips = read_coordinates(args.coords, args.geocoding)
     former = read_former_owners(args.former_owners)
     os.makedirs(args.report_dir, exist_ok=True)
@@ -583,16 +608,16 @@ def refresh(args):
 
     # Write (inside the transaction)
     if new_landlords:
-        session.execute(insert(landlord_t), new_landlords)
+        session.execute(insert(landlord_t), with_ids(landlord_t, new_landlords))
     if alias_inserts:
-        session.execute(insert(alias_t), alias_inserts)
+        session.execute(insert(alias_t), with_ids(alias_t, alias_inserts))
     if updates:
         cols = [k for k in updates[0] if k != "id"]
         stmt = update(prop_t).where(prop_t.c.id == bindparam("_id")).values({c: bindparam("_" + c) for c in cols})
         for i in range(0, len(updates), 2000):
             session.execute(stmt, [{"_" + k: v for k, v in u.items()} for u in updates[i:i + 2000]])
     if inserts:
-        session.execute(insert(prop_t), inserts)
+        session.execute(insert(prop_t), with_ids(prop_t, inserts))
     removed_ids = [r["property_id"] for r in removed] + duplicate_ids
     if removed_ids:
         session.execute(delete(prop_t).where(prop_t.c.id.in_(removed_ids)))
@@ -790,12 +815,20 @@ def main():
     parser.add_argument("--all-uses", action="store_true", help="Keep non-residential parcels too")
     parser.add_argument("--keep-rop-parcels", action="store_true",
                         help="Also keep non-residential parcels that have had an ROP case")
+    parser.add_argument("--strict-groupings", action="store_true",
+                        help="Do not join 2023 groupings that hold differently spelled names")
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="Needed with --apply when the database is not on this machine")
     parser.add_argument("--apply", action="store_true", help="Write the changes (default: dry run)")
     parser.add_argument("--force", action="store_true", help="Write even if a check fails")
     args = parser.parse_args()
 
     host = urlparse(app.config["SQLALCHEMY_DATABASE_URI"]).hostname or ""
-    print("Database: %s" % ("local (%s)" % host if host in ("localhost", "127.0.0.1", "::1", "") else "REMOTE"))
+    local = host in ("localhost", "127.0.0.1", "::1")
+    print("Database host: %s" % (host if local else "REMOTE (not shown)"))
+    if args.apply and not local and not args.allow_remote:
+        print("Stopped: --apply on a database that is not on this machine also needs --allow-remote.")
+        return 1
 
     with app.app_context():
         failures = refresh(args)

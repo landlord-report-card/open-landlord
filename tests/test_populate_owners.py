@@ -98,7 +98,7 @@ def setup(tmp_path):
             w.writerow({"PRINT_KEY": "9.9-9-9", "PRIMARY_OWNER": "Lin, Li", "LATITUDE": "42.2", "LONGITUDE": "-73.2"})
         args = argparse.Namespace(parcels=str(parcels), groupings="", geocoding="", coords=str(former),
                                   former_owners=str(former), unlinked="", report_dir=str(tmp_path / "report"),
-                                  all_uses=False, keep_rop_parcels=False, force=True)
+                                  all_uses=False, keep_rop_parcels=False, strict_groupings=False, force=True)
         yield args
         db.session.remove()
         db.drop_all()
