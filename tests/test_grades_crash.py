@@ -116,3 +116,40 @@ def test_safe_stdev():
 def test_grade_without_spread_is_neutral():
     assert utils.get_stats_grade_and_color(0, 0.5, None) == constants.GRADE_A
     assert utils.get_stats_grade_and_color(1, 0.5, None) == constants.GRADE_C
+
+
+def top(client, query=""):
+    response = client.get(f"/api/landlords/top/{query}", base_url="https://localhost")
+    assert response.status_code == 200, response.data
+    return response.get_json()
+
+
+def test_top_landlords_default_sort(client):
+    db.session.add(Property(parcel_id="p1b", address="1B MAIN ST", group_id="g1"))
+    add_eviction(2, 0)
+    add_violation(3, 0)
+    add_violation(3, 1)
+    db.session.commit()
+    body = top(client)
+    assert body["total_results"] == 3
+    first = body["landlords"][0]
+    assert first["group_id"] == "g1"
+    assert first["property_count"] == 2
+    assert {row["group_id"]: row["code_violations_count"] for row in body["landlords"]}["g3"] == 2
+
+
+def test_top_landlords_every_column_sorts(client):
+    add_rop(1, 4)
+    add_eviction(2, 0)
+    db.session.commit()
+    for column in ["name", "address", "id", "tenant_complaints_count", "property_count", "unit_count",
+                   "code_violations_count", "police_incidents_count", "eviction_count", "grade"]:
+        for direction in ["asc", "desc"]:
+            body = top(client, f"?pageNumber=1&pageSize=2&sortBy={column}&sortDirection={direction}")
+            assert body["total_results"] == 3
+            assert len(body["landlords"]) == 2
+
+
+def test_top_landlords_unknown_sort_and_paging(client):
+    body = top(client, "?sortBy=nonsense&pageNumber=2&pageSize=2")
+    assert len(body["landlords"]) == 1
