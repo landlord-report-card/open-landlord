@@ -1,0 +1,118 @@
+"""Landlord grade pages must load however little recent data is in the database.
+
+Runs against an in-memory SQLite database, so no production data is needed:
+    LANDLORD_DATABASE_URI=sqlite:// python -m pytest tests
+"""
+import os
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+os.environ.setdefault("LANDLORD_DATABASE_URI", "sqlite://")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app as app_module  # noqa: E402
+import constants  # noqa: E402
+import utils  # noqa: E402
+from models import db, Alias, CodeCase, Eviction, Landlord, Property  # noqa: E402
+
+RECENT = datetime.now() - timedelta(days=30)
+
+
+@pytest.fixture
+def client():
+    flask_app = app_module.app
+    flask_app.config["TESTING"] = True
+    with flask_app.app_context():
+        # Property has a foreign key to a table that has no model here.
+        if "staging_landlord" not in db.metadata.tables:
+            db.Table("staging_landlord", db.metadata,
+                     db.Column("group_id", db.String(50), primary_key=True))
+        db.create_all()
+        for n in range(1, 4):
+            gid = f"g{n}"
+            db.session.add(Landlord(name=f"OWNER {n}", group_id=gid))
+            db.session.add(Alias(name=f"OWNER {n}", group_id=gid))
+            db.session.add(Property(parcel_id=f"p{n}", address=f"{n} MAIN ST", group_id=gid))
+        db.session.commit()
+        yield flask_app.test_client()
+        db.session.remove()
+        db.drop_all()
+
+
+def add_eviction(owner, n):
+    db.session.add(Eviction(caseid=f"e{owner}-{n}", case_date=RECENT, matched_name=f"OWNER {owner}"))
+
+
+def add_violation(owner, n):
+    db.session.add(CodeCase(case_id=f"c{owner}-{n}", case_type=constants.CODE_VIOLATIONS_TYPE,
+                            apply_date=RECENT, parcel_id=f"p{owner}"))
+
+
+def add_rop(owner, units):
+    db.session.add(CodeCase(case_id=f"rop{owner}", case_type=constants.ROP_TYPE, case_status="Closed",
+                            final_date=RECENT, parcel_id=f"p{owner}", number_of_units_to_receive_rops=units))
+
+
+def grades(client, gid="g1"):
+    response = client.get(f"/api/landlords/{gid}/grades", base_url="https://localhost")
+    assert response.status_code == 200, response.data
+    return response.get_json()
+
+
+def test_empty_database(client):
+    body = grades(client)
+    assert body["evictions_grade"] == "A"
+    assert body["code_violations_grade"] == "A"
+    stats = client.get("/api/stats", base_url="https://localhost")
+    assert stats.status_code == 200
+
+
+def test_only_one_owner_has_evictions(client):
+    add_eviction(1, 1)
+    add_violation(1, 1)
+    db.session.commit()
+    body = grades(client, "g1")
+    assert body["evictions_grade"] in {"A", "B", "C", "D", "F"}
+    grades(client, "g2")
+
+
+def test_all_owners_have_the_same_rate(client):
+    # Two owners with one eviction each: the spread is zero.
+    for owner in (1, 2):
+        add_eviction(owner, 1)
+        add_violation(owner, 1)
+    db.session.commit()
+    grades(client, "g1")
+    grades(client, "g3")
+
+
+def test_registered_units_but_no_cases(client):
+    add_rop(1, 4)
+    db.session.commit()
+    grades(client, "g1")
+
+
+def test_normal_spread_still_grades(client):
+    add_rop(1, 10)
+    add_rop(2, 10)
+    add_rop(3, 10)
+    for n in range(8):
+        add_eviction(1, n)
+    add_eviction(2, 0)
+    add_eviction(3, 0)
+    db.session.commit()
+    assert grades(client, "g1")["evictions_grade"] in {"D", "F"}
+
+
+def test_safe_stdev():
+    assert utils.safe_stdev([]) is None
+    assert utils.safe_stdev([1.0]) is None
+    assert utils.safe_stdev([2.0, 2.0]) is None
+    assert utils.safe_stdev([1.0, 3.0]) == pytest.approx(1.41421356)
+
+
+def test_grade_without_spread_is_neutral():
+    assert utils.get_stats_grade_and_color(0, 0.5, None) == constants.GRADE_A
+    assert utils.get_stats_grade_and_color(1, 0.5, None) == constants.GRADE_C
