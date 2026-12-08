@@ -1,0 +1,62 @@
+name: Load Evictions
+
+# Loads evictions from the tenant-free "public export" spreadsheet.
+# populate_evictions.py refuses bad data (including a missing group_id column or a
+# drop in linked cases), which fails this job, and GitHub then
+# emails whoever last edited the schedule below.
+
+on:
+  schedule:
+    - cron: "0 11 * * *" # 6 AM in Albany (7 AM during daylight time)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: download and check, change nothing"
+        type: boolean
+        default: true
+
+concurrency:
+  group: load-evictions
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Needed by the keepalive step below.
+      actions: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt google-auth==2.40.3
+
+      - name: Load evictions
+        env:
+          LANDLORD_DATABASE_URI: ${{ secrets.LANDLORD_DATABASE_URI }}
+          GOOGLE_SHEETS_SA_KEY: ${{ secrets.GOOGLE_SHEETS_SA_KEY }}
+          EVICTIONS_SHEET_ID: ${{ secrets.EVICTIONS_SHEET_ID }}
+          # Scheduled runs load for real. Manual runs are dry runs unless the box is unticked.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python load_evictions_from_sheet.py --dry-run
+          else
+            python load_evictions_from_sheet.py
+          fi
+
+      # GitHub disables scheduled workflows in public repos after 60 days
+      # without repo activity. Re-enabling it on each run resets that clock.
+      - name: Keep scheduled workflow alive
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/load_evictions.yml/enable"
