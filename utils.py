@@ -67,6 +67,21 @@ def get_std_devs(value, average, std_dev):
     return (average - value) / std_dev
 
 
+def safe_stdev(values):
+    """Standard deviation, or None when it cannot be used to compare owners.
+
+    statistics.stdev needs at least two values, and a spread of zero would
+    cause a division by zero when grading. Both happen when little recent
+    data is loaded, for example when evictions or code cases stop arriving.
+    """
+    if len(values) < 2:
+        return None
+    std_dev = statistics.stdev(values)
+    if not std_dev:
+        return None
+    return std_dev
+
+
 def get_grade_and_color_from_std_devs(std_devs):
     if std_devs <= -1.5:
         return constants.GRADE_F
@@ -129,6 +144,11 @@ def calculate_landlord_score(stats):
 def get_stats_grade_and_color(value, average, std_dev):
     if value == 0 or value is None:
         return constants.GRADE_A
+
+    # Too few owners have cases to compare against, so give a neutral grade
+    # instead of crashing the page.
+    if not std_dev:
+        return constants.GRADE_C
 
     std_devs = get_std_devs(value, average, std_dev)
     grade_and_color = get_grade_and_color_from_std_devs(std_devs)
@@ -224,7 +244,7 @@ def get_city_average_stats():
             eviction_counts_per_unit.append(eviction_count/landlords_with_counts[group_id])
         else:
             eviction_counts_per_unit.append(eviction_count)
-    stddev_eviction_counts = statistics.stdev(eviction_counts_per_unit)
+    stddev_eviction_counts = safe_stdev(eviction_counts_per_unit)
 
     code_violations_by_group = get_all_code_violations_by_group_id()
 
@@ -235,11 +255,11 @@ def get_city_average_stats():
         else:
             code_violations_per_unit.append(code_violation_count)
 
-    stddev_code_violation_counts = statistics.stdev(code_violations_per_unit)
+    stddev_code_violation_counts = safe_stdev(code_violations_per_unit)
 
     return {
-        "mean_evictions_per_unit": total_eviction_count / total_unit_count,
-        "mean_code_violations_per_unit": total_code_violation_count / total_unit_count,
+        "mean_evictions_per_unit": total_eviction_count / total_unit_count if total_unit_count else 0.0,
+        "mean_code_violations_per_unit": total_code_violation_count / total_unit_count if total_unit_count else 0.0,
         "std_dev_evictions": stddev_eviction_counts,
         "std_dev_code_violations": stddev_code_violation_counts,
     }
