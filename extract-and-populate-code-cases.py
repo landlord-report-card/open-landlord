@@ -4,6 +4,7 @@ import time
 import logging
 from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
+from sqlalchemy.exc import SQLAlchemyError
 from models import db, CodeCase, CodeViolation
 from app import app
 
