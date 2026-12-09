@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-os.environ.setdefault("LANDLORD_DATABASE_URI", "sqlite://")
+os.environ["LANDLORD_DATABASE_URI"] = "sqlite://"  # never a real database; see conftest.py
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as app_module  # noqa: E402
