@@ -12,7 +12,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ.setdefault("LANDLORD_DATABASE_URI", "sqlite://")
+os.environ["LANDLORD_DATABASE_URI"] = "sqlite://"  # never a real database; see conftest.py
 
 import load_evictions_from_sheet as loader  # noqa: E402
 
