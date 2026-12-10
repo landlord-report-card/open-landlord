@@ -5,9 +5,18 @@ on:
     - cron: "0 1 */2 * *"
   workflow_dispatch:
 
+# Never run two pulls at once. A new run waits for the one in progress to
+# finish instead of cancelling it partway through a database write.
+concurrency:
+  group: pull-data
+  cancel-in-progress: false
+
 jobs:
   run-script:
     runs-on: ubuntu-latest
+    # A full pull takes about 3.5 hours. Stop a stuck run well before
+    # GitHub's 6 hour limit.
+    timeout-minutes: 330
     permissions:
       contents: read
       # Needed by the keepalive step below.
@@ -24,10 +33,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Set environment variables
-        run: echo "LANDLORD_DATABASE_URI=${{ secrets.LANDLORD_DATABASE_URI }}" >> $GITHUB_ENV
-
+      # The database URL is given only to the step that needs it, not written
+      # to GITHUB_ENV where every later step could read it.
       - name: Run data script
+        env:
+          LANDLORD_DATABASE_URI: ${{ secrets.LANDLORD_DATABASE_URI }}
         run: python extract-and-populate-code-cases.py
 
       # GitHub disables scheduled workflows in public repos after 60 days

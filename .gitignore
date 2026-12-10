@@ -4,3 +4,10 @@ venv*
 *.py[cod]
 .DS_Store
 *.bak
+
+# Local logs, database dumps and owner exports. These can hold visitor IPs
+# or personal data and must never be committed.
+*.log
+*.dump
+site-owners.csv
+data/*.csv
