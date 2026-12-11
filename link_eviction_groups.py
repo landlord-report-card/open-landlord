@@ -36,6 +36,19 @@ def has_group_column():
 	return "group_id" in {c["name"] for c in inspect(db.engine).get_columns(Eviction.__tablename__)}
 
 
+def in_past_year(case_date, now=None):
+	"""True when case_date is within 365 days of now.
+
+	Production stores eviction.case_date as a Postgres DATE, so the driver returns
+	datetime.date, while the model and SQLite give datetime. Compare as dates.
+	"""
+	if case_date is None:
+		return False
+	if isinstance(case_date, datetime):
+		case_date = case_date.date()
+	return case_date >= ((now or datetime.now()) - timedelta(days=365)).date()
+
+
 def plan_links(cases, aliases):
 	"""Work out the group for each case.
 
@@ -43,12 +56,11 @@ def plan_links(cases, aliases):
 	Returns (updates, stats): updates maps case id to its new group_id.
 	"""
 	lookup = GroupLookup(aliases)
-	one_year_ago = datetime.now() - timedelta(days=365)
 	updates = {}
 	stats = Counter()
 	for case_id, matched_name, current, case_date in cases:
 		_, group_id, how = lookup.resolve(matched_name)
-		past_year = case_date is not None and case_date >= one_year_ago
+		past_year = in_past_year(case_date)
 		if matched_name:
 			stats["matched"] += 1
 		if how:
@@ -84,8 +96,7 @@ def main():
 			         db.session.query(Eviction.id, Eviction.matched_name, Eviction.case_date).all()]
 		# How the site links today, by exact alias spelling, for comparison.
 		alias_names = {name for name, group_id in aliases if group_id is not None}
-		one_year_ago = datetime.now() - timedelta(days=365)
-		exact_past_year = sum(1 for _, name, _, d in cases if name in alias_names and d and d >= one_year_ago)
+		exact_past_year = sum(1 for _, name, _, d in cases if name in alias_names and in_past_year(d))
 
 		updates, stats = plan_links(cases, aliases)
 		print("group_id column:             %s" % ("present" if column_exists else "missing, will be added"))
@@ -127,10 +138,30 @@ def save(updates, column_exists):
 			conn.execute(text(COLUMN_DDL))
 		conn.execute(text(INDEX_DDL))
 		if updates:
-			conn.execute(
-				text("UPDATE eviction SET group_id = :group_id WHERE id = :id"),
-				[{"id": case_id, "group_id": group_id} for case_id, group_id in updates.items()],
-			)
+			save_links(conn, updates)
+
+
+SAVE_BATCH = 1000
+
+
+def save_links(conn, updates):
+	"""Write the links. On Postgres, send them in batches of SAVE_BATCH rows per
+	statement, so the eviction table (locked by the column change) is held for
+	seconds, not one round trip per case."""
+	rows = list(updates.items())
+	if conn.dialect.name != "postgresql":
+		conn.execute(text("UPDATE eviction SET group_id = :group_id WHERE id = :id"),
+		             [{"id": case_id, "group_id": group_id} for case_id, group_id in rows])
+		return
+	for start in range(0, len(rows), SAVE_BATCH):
+		chunk = rows[start:start + SAVE_BATCH]
+		values = ", ".join("(CAST(:i%d AS INTEGER), CAST(:g%d AS VARCHAR))" % (n, n) for n in range(len(chunk)))
+		params = {}
+		for n, (case_id, group_id) in enumerate(chunk):
+			params["i%d" % n] = case_id
+			params["g%d" % n] = group_id
+		conn.execute(text("UPDATE eviction AS e SET group_id = v.group_id FROM (VALUES %s) AS v(id, group_id) "
+		                  "WHERE e.id = v.id" % values), params)
 
 
 if __name__ == "__main__":
