@@ -20,6 +20,10 @@ GRADE_D = {"grade":"D", "value":1, "color":GRADE_COLORS["D"]}
 GRADE_F = {"grade":"F", "value":0, "color":GRADE_COLORS["F"]}
 
 
+# Every letter grade the site gives, best first. A and F have no plus or minus.
+GRADES_BEST_TO_WORST = ["A", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"]
+
+
 GRADE_COMPONENTS = [
     "code_violations",
     "evictions",

@@ -251,9 +251,9 @@ def get_landlord_code_violations(group_id):
 @cross_origin()
 def get_landlord_evictions(group_id):
     one_year_ago = date.today() - timedelta(days=365) 
-    evictions = Eviction.query.join(Alias, Alias.name == Eviction.matched_name)\
+    evictions = Eviction.query\
         .filter(Eviction.case_date >= one_year_ago)\
-        .filter_by(group_id=group_id)
+        .filter(Eviction.group_id == group_id)
     return EVICTIONS_SCHEMA.jsonify(evictions)
 
 

@@ -42,7 +42,8 @@ def client():
 
 
 def add_eviction(owner, n):
-    db.session.add(Eviction(caseid=f"e{owner}-{n}", case_date=RECENT, matched_name=f"OWNER {owner}"))
+    db.session.add(Eviction(caseid=f"e{owner}-{n}", case_date=RECENT, matched_name=f"OWNER {owner}",
+                            group_id=f"g{owner}"))
 
 
 def add_violation(owner, n):
