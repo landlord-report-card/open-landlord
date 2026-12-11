@@ -15,7 +15,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 
-from models import db, Alias, Eviction, DataLoad
+from models import db, Alias, Eviction, DataLoad, sync_data_load_id_sequence
 from app import app
 
 REQUIRED_COLUMNS = ["Caseid", "Petitioner", "Date", "MatchedName"]
@@ -149,6 +149,7 @@ def summarize(evictions, stats, existing_count, alias_names):
 def replace_evictions(evictions, filename):
 	db.session.query(Eviction).delete()
 	db.session.bulk_save_objects([Eviction(**e) for e in evictions])
+	sync_data_load_id_sequence(db.session)
 	db.session.add(DataLoad(
 		dataset="evictions",
 		loaded_at=datetime.now(timezone.utc).replace(tzinfo=None),

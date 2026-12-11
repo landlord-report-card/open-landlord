@@ -2,7 +2,7 @@ from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import case, inspect
-from sqlalchemy.sql import func, select
+from sqlalchemy.sql import func, select, text
 
 
 db = SQLAlchemy()
@@ -106,3 +106,18 @@ class DataLoad(db.Model):
     loaded_at = db.Column(db.DateTime(), nullable=False)
     row_count = db.Column(db.Integer)
     source = db.Column(db.String(256))
+
+
+def sync_data_load_id_sequence(session):
+    """Move the data_load id counter past the highest id already in the table.
+
+    On production the counter fell behind the rows already there, so a new
+    load tried id 1 again and the whole load was rolled back (Pull Data,
+    December 11, 2026). Postgres only: SQLite picks ids from the table itself.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    session.execute(text(
+        "SELECT setval(pg_get_serial_sequence('data_load', 'id'), "
+        "COALESCE((SELECT MAX(id) FROM data_load), 0) + 1, false)"
+    ))
