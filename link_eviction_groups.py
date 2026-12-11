@@ -138,10 +138,30 @@ def save(updates, column_exists):
 			conn.execute(text(COLUMN_DDL))
 		conn.execute(text(INDEX_DDL))
 		if updates:
-			conn.execute(
-				text("UPDATE eviction SET group_id = :group_id WHERE id = :id"),
-				[{"id": case_id, "group_id": group_id} for case_id, group_id in updates.items()],
-			)
+			save_links(conn, updates)
+
+
+SAVE_BATCH = 1000
+
+
+def save_links(conn, updates):
+	"""Write the links. On Postgres, send them in batches of SAVE_BATCH rows per
+	statement, so the eviction table (locked by the column change) is held for
+	seconds, not one round trip per case."""
+	rows = list(updates.items())
+	if conn.dialect.name != "postgresql":
+		conn.execute(text("UPDATE eviction SET group_id = :group_id WHERE id = :id"),
+		             [{"id": case_id, "group_id": group_id} for case_id, group_id in rows])
+		return
+	for start in range(0, len(rows), SAVE_BATCH):
+		chunk = rows[start:start + SAVE_BATCH]
+		values = ", ".join("(CAST(:i%d AS INTEGER), CAST(:g%d AS VARCHAR))" % (n, n) for n in range(len(chunk)))
+		params = {}
+		for n, (case_id, group_id) in enumerate(chunk):
+			params["i%d" % n] = case_id
+			params["g%d" % n] = group_id
+		conn.execute(text("UPDATE eviction AS e SET group_id = v.group_id FROM (VALUES %s) AS v(id, group_id) "
+		                  "WHERE e.id = v.id" % values), params)
 
 
 if __name__ == "__main__":
