@@ -235,10 +235,11 @@ console.log('13 ok: weekly email\n' + w.body);
 // 14. installTriggers replaces its own triggers and leaves getBlobs alone
 e = makeEnv([]);
 let triggers = [{ h: 'getBlobs' }, { h: 'weeklyEmail' }];
-const builder = h => { const b = { timeBased: () => b, everyDays: () => b, atHour: () => b, onWeekDay: () => b,
-  create: () => triggers.push({ h }) }; return b; };
+const builder = h => { let day; const b = { timeBased: () => b, everyDays: () => b, atHour: () => b,
+  onWeekDay: d => { day = d; return b; }, create: () => triggers.push({ h, day }) }; return b; };
 e.ctx.ScriptApp = { getProjectTriggers: () => triggers.map(t => ({ getHandlerFunction: () => t.h, t })),
-  deleteTrigger: x => { triggers = triggers.filter(t => t !== x.t); }, newTrigger: builder, WeekDay: { MONDAY: 'MONDAY' } };
+  deleteTrigger: x => { triggers = triggers.filter(t => t !== x.t); }, newTrigger: builder, WeekDay: { MONDAY: 'MONDAY', FRIDAY: 'FRIDAY' } };
 e.ctx.installTriggers();
 assert.deepStrictEqual(triggers.map(t => t.h).sort(), ['checkDataFreshness', 'getBlobs', 'weeklyEmail']);
-console.log('14 ok: installTriggers is idempotent');
+assert.strictEqual(triggers.find(t => t.h === 'weeklyEmail').day, 'FRIDAY');
+console.log('14 ok: installTriggers is idempotent, weekly email on Fridays');
