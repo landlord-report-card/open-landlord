@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.exc import SQLAlchemyError
-from models import db, CodeCase, CodeViolation, DataLoad
+from models import db, CodeCase, CodeViolation, DataLoad, sync_data_load_id_sequence
 from app import app
 
 REQUEST_BODY_FILE = './rop-request-formatted.json'
@@ -127,6 +127,7 @@ def check_new_count(label, new_count, existing_count):
 def record_load(dataset, row_count):
 	"""Add a data_load row in the current transaction, so the site can show when this data was last updated."""
 	DataLoad.__table__.create(db.engine, checkfirst=True)
+	sync_data_load_id_sequence(db.session)
 	db.session.add(DataLoad(dataset=dataset, loaded_at=datetime.now(timezone.utc).replace(tzinfo=None),
 	                        row_count=row_count, source="City of Albany code case search"))
 

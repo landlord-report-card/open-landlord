@@ -332,8 +332,6 @@ def get_property(id):
         CodeCase.final_date.desc()
     ).first()
 
-    print(recent_rop)
-
     # Active / Expired Logic
     property_obj["has_rop"] = recent_rop is not None
 
