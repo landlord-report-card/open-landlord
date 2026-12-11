@@ -2,7 +2,8 @@ from flask import Flask, render_template, flash, request, redirect, send_from_di
 from flask_marshmallow import Marshmallow
 from flask_cors import CORS, cross_origin
 from marshmallow import fields
-from models import db, Landlord, Property, Alias, CodeCase, CodeViolation, Eviction
+from models import db, Landlord, Property, Alias, CodeCase, CodeViolation, Eviction, DataLoad
+from sqlalchemy.exc import SQLAlchemyError
 from constants import SEARCH_DEFAULT_MAX_RESULTS
 from datetime import date, timedelta
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -286,6 +287,28 @@ def get_landlord_unsafe_unfit_properties(group_id):
         .filter(CodeCase.apply_date >= one_year_ago) \
         .all()
     return PROPERTIES_SCHEMA.jsonify(properties)
+
+
+@app.route('/api/status', methods=['GET'])
+@cross_origin()
+def get_data_status():
+    """When each dataset was last loaded, from the data_load table.
+
+    Used by the site footer and by the Apps Script watchdog that emails when data goes stale.
+    """
+    datasets = {}
+    try:
+        latest = db.session.query(DataLoad.dataset, func.max(DataLoad.loaded_at)) \
+            .group_by(DataLoad.dataset).all()
+        for dataset, loaded_at in latest:
+            row = DataLoad.query.filter_by(dataset=dataset, loaded_at=loaded_at).first()
+            datasets[dataset] = {
+                "loaded_at": loaded_at.isoformat() + "Z",
+                "row_count": row.row_count if row else None,
+            }
+    except SQLAlchemyError:
+        db.session.rollback()  # no data_load table yet: report nothing rather than fail
+    return jsonify({"datasets": datasets})
 
 
 @app.route('/api/stats', methods=['GET'])
