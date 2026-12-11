@@ -36,6 +36,19 @@ def has_group_column():
 	return "group_id" in {c["name"] for c in inspect(db.engine).get_columns(Eviction.__tablename__)}
 
 
+def in_past_year(case_date, now=None):
+	"""True when case_date is within 365 days of now.
+
+	Production stores eviction.case_date as a Postgres DATE, so the driver returns
+	datetime.date, while the model and SQLite give datetime. Compare as dates.
+	"""
+	if case_date is None:
+		return False
+	if isinstance(case_date, datetime):
+		case_date = case_date.date()
+	return case_date >= ((now or datetime.now()) - timedelta(days=365)).date()
+
+
 def plan_links(cases, aliases):
 	"""Work out the group for each case.
 
@@ -43,12 +56,11 @@ def plan_links(cases, aliases):
 	Returns (updates, stats): updates maps case id to its new group_id.
 	"""
 	lookup = GroupLookup(aliases)
-	one_year_ago = datetime.now() - timedelta(days=365)
 	updates = {}
 	stats = Counter()
 	for case_id, matched_name, current, case_date in cases:
 		_, group_id, how = lookup.resolve(matched_name)
-		past_year = case_date is not None and case_date >= one_year_ago
+		past_year = in_past_year(case_date)
 		if matched_name:
 			stats["matched"] += 1
 		if how:
@@ -84,8 +96,7 @@ def main():
 			         db.session.query(Eviction.id, Eviction.matched_name, Eviction.case_date).all()]
 		# How the site links today, by exact alias spelling, for comparison.
 		alias_names = {name for name, group_id in aliases if group_id is not None}
-		one_year_ago = datetime.now() - timedelta(days=365)
-		exact_past_year = sum(1 for _, name, _, d in cases if name in alias_names and d and d >= one_year_ago)
+		exact_past_year = sum(1 for _, name, _, d in cases if name in alias_names and in_past_year(d))
 
 		updates, stats = plan_links(cases, aliases)
 		print("group_id column:             %s" % ("present" if column_exists else "missing, will be added"))
