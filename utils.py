@@ -181,16 +181,16 @@ def get_all_landlords_with_unit_count():
 def evictions_query():
     one_year_ago = date.today() - timedelta(days=365) 
     return Eviction.query\
-        .with_entities(Alias.group_id, func.count(Eviction.id).label('eviction_count'))\
+        .with_entities(Eviction.group_id, func.count(Eviction.id).label('eviction_count'))\
         .filter(Eviction.case_date >= one_year_ago)\
-        .join(Alias, Eviction.matched_name==Alias.name)\
-        .group_by(Alias.group_id)
+        .filter(Eviction.group_id.isnot(None))\
+        .group_by(Eviction.group_id)
 
 def get_all_evictions_by_group_id():
     return evictions_query().all()
 
 def get_evictions_for_group(group_id):
-    value = evictions_query().filter_by(group_id=group_id).first()
+    value = evictions_query().filter(Eviction.group_id == group_id).first()
     if value is None:
         return 0
     return value[1]
@@ -363,6 +363,14 @@ def get_all_landlords_with_grades():
     return landlord_list
 
 
+def grade_sort_key(row):
+    """Sort grades best to worst (A, B+, B, B-, ... F), not as text, where D- would come before D+."""
+    try:
+        return constants.GRADES_BEST_TO_WORST.index(row["grade"])
+    except ValueError:
+        return len(constants.GRADES_BEST_TO_WORST)
+
+
 def get_ranked_landlords(sort_by, sort_direction, page_number, page_size):
     if sort_by not in TOP_LANDLORD_SORT_KEYS:
         sort_by = constants.DEFAULT_SORT_BY
@@ -371,7 +379,8 @@ def get_ranked_landlords(sort_by, sort_direction, page_number, page_size):
     # Landlords without a value for the sort column go last in either direction.
     with_value = [row for row in landlord_list if row[sort_by] is not None]
     without_value = [row for row in landlord_list if row[sort_by] is None]
-    with_value.sort(key=lambda row: row[sort_by], reverse=(sort_direction != "asc"))
+    sort_key = grade_sort_key if sort_by == "grade" else (lambda row: row[sort_by])
+    with_value.sort(key=sort_key, reverse=(sort_direction != "asc"))
     ranked = with_value + without_value
 
     page_number = max(page_number, 1)

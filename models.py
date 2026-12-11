@@ -22,6 +22,10 @@ class Eviction(db.Model):
     case_date = db.Column(db.DateTime())
     petitioner = db.Column(db.String(256), unique=False, nullable=True)
     matched_name = db.Column(db.String(256), unique=False, nullable=True)
+    # The landlord group this case belongs to, set by populate_evictions.py when it loads.
+    # Pages and grades join on this rather than on the spelling of matched_name, so a
+    # case stays linked when an owner's spelling changes. Added by link_eviction_groups.py.
+    group_id = db.Column(db.String(256), unique=False, nullable=True, index=True)
 
 
 class CodeCase(db.Model):
