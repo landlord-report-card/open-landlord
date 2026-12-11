@@ -148,8 +148,13 @@ def resolve_groups(evictions, aliases):
 
 
 def past_year_linked(evictions, today=None):
-	one_year_ago = datetime.combine((today or datetime.now().date()) - timedelta(days=365), datetime.min.time())
-	return sum(1 for e in evictions if e["group_id"] and e["case_date"] and e["case_date"] >= one_year_ago)
+	one_year_ago = (today or datetime.now().date()) - timedelta(days=365)
+
+	def day(d):
+		# Accept datetime or date: production's case_date column is a DATE.
+		return d.date() if isinstance(d, datetime) else d
+
+	return sum(1 for e in evictions if e["group_id"] and e["case_date"] and day(e["case_date"]) >= one_year_ago)
 
 
 def summarize(evictions, stats, existing_count, existing_linked_past_year=0):

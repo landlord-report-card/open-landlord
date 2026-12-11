@@ -105,3 +105,20 @@ def test_grades_sort_best_to_worst():
     desc = sorted(rows, key=utils.grade_sort_key, reverse=True)
     assert [r["grade"] for r in desc][:4] == ["F", "D-", "D", "D+"]
     assert constants.GRADES_BEST_TO_WORST[0] == "A"
+
+
+def test_past_year_accepts_dates_and_datetimes():
+    # Production's case_date column is a Postgres DATE, so the driver hands back
+    # datetime.date rather than datetime. Both must count the same way.
+    assert link_eviction_groups.in_past_year(RECENT)
+    assert link_eviction_groups.in_past_year(RECENT.date())
+    assert not link_eviction_groups.in_past_year(OLD.date())
+    assert not link_eviction_groups.in_past_year(None)
+    aliases = [("Owner One, Inc.", "g1")]
+    cases = [(1, "Owner One, Inc.", None, RECENT.date()), (2, "Owner One, Inc.", None, OLD.date())]
+    _, stats = link_eviction_groups.plan_links(cases, aliases)
+    assert stats["linked"] == 2 and stats["linked_past_year"] == 1
+    evictions = [{"group_id": "g1", "case_date": RECENT.date()},
+                 {"group_id": "g1", "case_date": RECENT},
+                 {"group_id": "g1", "case_date": OLD.date()}]
+    assert populate_evictions.past_year_linked(evictions) == 2
