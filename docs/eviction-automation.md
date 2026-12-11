@@ -7,7 +7,7 @@ Evictions now reach the site without a download or a terminal session.
 | Court PDFs are logged, and new landlords are added to `Matches` as "Needs review" | Apps Script `getBlobs` | Every 8 hours |
 | Evictions are loaded from the tenant-free export sheet, with the loader's checks | GitHub Action "Load Evictions" | Daily, 6 AM Albany time |
 | The watchdog emails if data goes stale or court emails stop | Apps Script `checkDataFreshness` | Daily, 9 AM |
-| The calendar request reminder and weekly digest are emailed | Apps Script `weeklyEmail` | Mondays, 8 AM |
+| The calendar request reminder and weekly digest are emailed | Apps Script `weeklyEmail` | Fridays, 8 AM |
 | "Last updated" dates appear in the site footer | `/api/status` | Always |
 
 Tenant names stay in the Logger sheet. The GitHub job can open only the export sheet, which holds four columns: Caseid, Petitioner, Date and MatchedName. The job refuses any other columns.

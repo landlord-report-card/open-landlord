@@ -7,12 +7,12 @@
  *                           Defaults to the account that owns the trigger.
  *   COURT_SENDER            Gmail "from:" filter for court emails. Default: nycourts.gov
  *   CALENDAR_REQUEST_EMAIL  Address the court emails calendars to. Shown in the weekly reminder.
- *   REMINDER_EMAILS         Comma-separated addresses for the Monday reminder and digest.
+ *   REMINDER_EMAILS         Comma-separated addresses for the Friday reminder and digest.
  *                           Defaults to ALERT_EMAILS.
  *   SITE_URL                Default: https://www.albanylandlord.com (read by the watchdog)
  *
  * Triggers: getBlobs every 8 hours. Run installTriggers() once to add the daily
- * watchdog (checkDataFreshness) and the Monday email (weeklyEmail).
+ * watchdog (checkDataFreshness) and the Friday email (weeklyEmail).
  *
  * What happens to each court email:
  *   - Every PDF attachment is read (not just the first).
@@ -410,15 +410,15 @@ const DATASET_NAMES = { evictions: "Evictions", code_cases: "Code cases" };
 const NO_NEW_CASES_ALERT_DAYS = 14;
 const DAY_MS = 24 * 3600 * 1000;
 
-/** Run once by hand. Adds the daily watchdog and the Monday email, replacing earlier copies. */
+/** Run once by hand. Adds the daily watchdog and the Friday email, replacing earlier copies. */
 function installTriggers() {
   const handlers = ["checkDataFreshness", "weeklyEmail"];
   ScriptApp.getProjectTriggers()
     .filter(t => handlers.includes(t.getHandlerFunction()))
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger("checkDataFreshness").timeBased().everyDays(1).atHour(9).create();
-  ScriptApp.newTrigger("weeklyEmail").timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(8).create();
-  Logger.log("Installed: checkDataFreshness daily at 9 AM, weeklyEmail on Mondays at 8 AM (script time zone).");
+  ScriptApp.newTrigger("weeklyEmail").timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(8).create();
+  Logger.log("Installed: checkDataFreshness daily at 9 AM, weeklyEmail on Fridays at 8 AM (script time zone).");
 }
 
 /** Daily: emails ALERT_EMAILS when the site's data or the court emails have gone quiet. */
@@ -462,7 +462,7 @@ function checkDataFreshness() {
   });
 }
 
-/** Mondays: the court calendar request reminder, plus a short digest. Landlord names only. */
+/** Fridays: the court calendar request reminder, plus a short digest. Landlord names only. */
 function weeklyEmail() {
   const props = PropertiesService.getScriptProperties();
   const to = props.getProperty("REMINDER_EMAILS") || alertRecipients_();
