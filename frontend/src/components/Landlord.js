@@ -154,7 +154,7 @@ function LandlordDetailColumn(props) {
           <span className={getLandlordSizeClassName(props.landlord.unit_count) + " font-handwritten"}>{getLandlordSize(props.landlord.unit_count)}</span><br/>
           {props.landlord.unit_count != 0 &&
             <><span className="landlord-attribute">Total Rental Unit Count: </span>
-            <span className="font-handwritten">{props.landlord.unit_count}</span><br/></>
+            <span className="font-handwritten">{props.landlord.unit_count}{props.landlord.unit_count_at_least && " or more"}</span><br/></>
           }
           <AliasesBlock aliases={props.aliases}/>
         </Col>
