@@ -212,26 +212,19 @@ def get_property_violations(id):
 @app.route('/api/landlords/<group_id>/code_violations', methods=['GET'])
 @cross_origin()
 def get_landlord_code_violations(group_id):
-    one_year_ago = date.today() - timedelta(days=365)
-
-    # Query all properties for this landlord
-    properties = Property.query.filter_by(group_id=group_id).all()
-    parcel_ids = [p.parcel_id for p in properties]
-
-    if not parcel_ids:
-        return jsonify([])
-
-    # Get CodeViolations joined with CodeCase, only past year
-    violations = db.session.query(
+    # Past-year violations from cases opened while this landlord owned the property, the same
+    # cases their grade counts.
+    violations, owner = utils.with_case_owner(db.session.query(
         CodeViolation,
         CodeCase.case_number,
         CodeCase.case_id,
         CodeCase.apply_date
     ).join(
         CodeCase, CodeCase.case_id == CodeViolation.code_case_id
-    ).filter(
-        CodeCase.parcel_id.in_(parcel_ids),
-        CodeCase.apply_date >= one_year_ago
+    ))
+    violations = violations.filter(
+        owner == group_id,
+        CodeCase.apply_date >= utils.one_year_ago()
     ).all()
 
     results = []
