@@ -53,7 +53,8 @@ def add_violation(owner, n):
 
 def add_rop(owner, units):
     db.session.add(CodeCase(case_id=f"rop{owner}", case_type=constants.ROP_TYPE, case_status="Closed",
-                            final_date=RECENT, parcel_id=f"p{owner}", number_of_units_to_receive_rops=units))
+                            final_date=RECENT, parcel_id=f"p{owner}", number_of_units_to_receive_rops=units,
+                            issue_rops=True))
 
 
 def grades(client, gid="g1"):

@@ -34,3 +34,19 @@ STATS_TO_SCALE = GRADE_COMPONENTS
 CODE_VIOLATIONS_TYPE = 'CODE ENFORCEMENT'
 UNSAFE_UNFIT_TYPE = 'UNSAFE & UNFIT'
 ROP_TYPE = 'ROP'
+ROP_CLOSED_STATUS = 'Closed'
+ROP_NO_LONGER_RENTAL_STATUS = 'No Longer Rental'
+# A permit lasts 24 months from the date it was issued.
+ROP_VALID_DAYS = 730
+
+# Several issued permits at one building address can be renewals of each other, or permits
+# for different units (101 S Pearl St has one permit per floor or wing). True adds up permits
+# that name different units. False counts only the latest permit for each address.
+ADD_PERMITS_FOR_OTHER_UNITS = True
+# Two addresses on one parcel with the same count and building size, at least this large,
+# are one building filed twice.
+SAME_BUILDING_MIN_UNITS = 20
+
+# Landlords with no permitted units are graded as if they had this many units. How to grade
+# them is still to be decided, so this keeps the site's behavior in one place.
+UNITS_WHEN_NONE_PERMITTED = 1

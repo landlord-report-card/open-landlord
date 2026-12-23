@@ -51,6 +51,11 @@ function PropertyNoROPWarning(props) {
         )
 }
 
+function unitCountText(property) {
+    if (property.unit_count === null) return 'Unclear in city records';
+    return property.unit_count + (property.unit_count_at_least ? ' or more' : '');
+}
+
 function PropertyInfo(props) {
     return (
         <>
@@ -90,7 +95,7 @@ function PropertyInfo(props) {
               <br />
             </>
           )}
-          <span>Number of Rental Units: </span>{props.property.unit_count}<br />
+          <span>Number of Rental Units: </span>{unitCountText(props.property)}<br />
           <span>Parcel ID: </span>{props.property.parcel_id}<br />
         </>
     )
