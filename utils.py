@@ -1,8 +1,10 @@
 from decimal import Decimal
 from datetime import date, timedelta
-from models import db, Landlord, Property, Alias, Eviction, CodeCase
+from models import db, Landlord, Property, Alias, Eviction, CodeCase, Ownership
+from collections import defaultdict
 from sqlalchemy.sql import func
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import SQLAlchemyError
 from num2words import num2words
 import usaddress
 import re
@@ -155,9 +157,25 @@ def get_stats_grade_and_color(value, average, std_dev):
     grade_and_color = get_grade_and_color_from_std_devs(std_devs)
     return grade_and_color
 
-def permit_cases_query():
-    """The permit cases that decide unit counts: every closed permit still in date, plus all
-    permit cases of parcels that have ever been marked No Longer Rental."""
+def one_year_ago():
+    return date.today() - timedelta(days=365)
+
+
+def use_ownership_history():
+    """True when cases and units go to the owner at the time: the setting is on and history is loaded."""
+    if not constants.GRADE_BY_OWNER_AT_THE_TIME:
+        return False
+    try:
+        return db.session.query(Ownership.id).first() is not None
+    except SQLAlchemyError:
+        db.session.rollback()  # no ownership table yet
+        return False
+
+
+def permit_cases_query(as_of=None):
+    """The permit cases that decide unit counts: every closed permit still in date on as_of (today
+    when left out) or issued since, plus all permit cases of parcels that have ever been marked
+    No Longer Rental."""
     left_program = db.session.query(CodeCase.parcel_id)\
         .filter(CodeCase.case_type == constants.ROP_TYPE)\
         .filter(CodeCase.case_status == constants.ROP_NO_LONGER_RENTAL_STATUS)
@@ -169,29 +187,87 @@ def permit_cases_query():
         .filter(CodeCase.case_type == constants.ROP_TYPE)\
         .filter(or_(
             and_(CodeCase.case_status == constants.ROP_CLOSED_STATUS,
-                 CodeCase.final_date >= rental_units.permit_window_start()),
+                 CodeCase.final_date >= rental_units.permit_window_start(as_of)),
             CodeCase.parcel_id.in_(left_program)))
 
 
-def get_units_by_group():
-    """Map each landlord group to {"units", "at_least", "unclear_properties"}.
+class UnitsByOwner(dict):
+    """Map each landlord group to {"units", "units_sold", "at_least", "unclear_properties"}.
 
-    See rental_units.py for the rules. Groups with no permitted units are left out unless
-    they have a permit whose count is unclear, in which case units is None. Parcels that are
-    not on the site are summed under the group None, so the city average includes them.
+    Owners who aren't on the site have their "unlisted:" key, and parcels that aren't on the site
+    are under None. city_total counts each parcel once, at its count today.
     """
-    by_parcel = rental_units.units_by_parcel(permit_cases_query().all())
-    groups = dict(db.session.query(Property.parcel_id, Property.group_id).filter(Property.parcel_id.in_(list(by_parcel))))
-    by_group = {}
-    for parcel_id, parcel in by_parcel.items():
+    city_total = 0
+
+    def add(self, owner, parcel, share=1, sold=False):
         if not parcel.units and not parcel.unclear_permits:
-            continue
-        group = by_group.setdefault(groups.get(parcel_id), {"units": None, "at_least": False, "unclear_properties": 0})
+            return
+        group = self.setdefault(owner, dict(NO_UNITS))
         if parcel.units:
-            group["units"] = (group["units"] or 0) + parcel.units
+            group["units"] = (group["units"] or 0) + parcel.units * share
+            group["units_sold"] += parcel.units * share if sold else 0
         group["at_least"] = group["at_least"] or parcel.at_least
         group["unclear_properties"] += bool(parcel.unclear_permits)
-    return by_group
+
+
+NO_UNITS = {"units": None, "units_sold": 0, "at_least": False, "unclear_properties": 0}
+
+
+def get_units_by_group():
+    """Each owner's rental units. See rental_units.py for how a parcel's units are counted.
+
+    With ownership history, an owner has the units of every property they owned in the past year,
+    because their evictions and code cases from that year stay with them after a sale. A property
+    they sold counts as it stood on their last day. Groups with no permitted units are left out
+    unless they have a permit whose count is unclear, in which case units is None.
+    """
+    by_owner = UnitsByOwner()
+    if not use_ownership_history():
+        by_parcel = rental_units.units_by_parcel(permit_cases_query().all())
+        groups = dict(db.session.query(Property.parcel_id, Property.group_id).filter(Property.parcel_id.in_(list(by_parcel))))
+        for parcel_id, parcel in by_parcel.items():
+            by_owner.add(groups.get(parcel_id), parcel)
+            by_owner.city_total += parcel.units or 0
+        return by_owner
+
+    today, window_start = date.today(), one_year_ago()
+    cases = defaultdict(list)
+    for case in permit_cases_query(window_start).all():
+        if case.parcel_id:
+            cases[case.parcel_id].append(case)
+    periods = defaultdict(list)
+    for period in db.session.query(Ownership.parcel_id, Ownership.owner_key, Ownership.start_date, Ownership.until_date)\
+            .filter(Ownership.parcel_id.in_(list(cases)))\
+            .filter(or_(Ownership.until_date.is_(None), Ownership.until_date > window_start))\
+            .filter(or_(Ownership.start_date.is_(None), Ownership.start_date <= today)):
+        periods[period.parcel_id].append(period)
+    groups = dict(db.session.query(Property.parcel_id, Property.group_id).filter(Property.parcel_id.in_(list(cases))))
+
+    for parcel_id, parcel_cases in cases.items():
+        now = rental_units.parcel_units(parcel_cases)
+        by_owner.city_total += now.units or 0
+        if parcel_id not in periods:
+            by_owner.add(groups.get(parcel_id), now)
+            continue
+        for owner, last_day, share in owners_in_period(periods[parcel_id], window_start, today):
+            sold = last_day < today
+            parcel = rental_units.parcel_units_on(parcel_cases, last_day) if sold else now
+            by_owner.add(owner, parcel, share if constants.UNITS_BY_SHARE_OF_YEAR else 1, sold)
+    return by_owner
+
+
+def owners_in_period(periods, first_day, last_day):
+    """Each owner of one parcel between two days, once: [(owner_key, last day owned, share of the period)]."""
+    owners = {}
+    length = (last_day - first_day).days + 1
+    for period in periods:
+        start = max(first_day, period.start_date.date()) if period.start_date else first_day
+        end = min(last_day, period.until_date.date() - timedelta(days=1)) if period.until_date else last_day
+        if end < start:
+            continue
+        latest, days = owners.get(period.owner_key, (end, 0))
+        owners[period.owner_key] = (max(latest, end), days + (end - start).days + 1)
+    return [(owner, end, days / length) for owner, (end, days) in owners.items()]
 
 
 def get_property_permit_info(parcel_id):
@@ -213,6 +289,11 @@ def get_property_permit_info(parcel_id):
     }
 
 
+def shown_units(units):
+    """Whole units for display. Only UNITS_BY_SHARE_OF_YEAR gives fractions."""
+    return units if units is None else math.ceil(units)
+
+
 def unit_counts(units_by_group):
     """Map group to its unit count, for the groups that have one."""
     return {group_id: group["units"] for group_id, group in units_by_group.items() if group["units"]}
@@ -220,14 +301,13 @@ def unit_counts(units_by_group):
 
 def units_for_rate(unit_count):
     """What to divide cases by. See UNITS_WHEN_NONE_PERMITTED for landlords with no permitted units."""
-    return unit_count or constants.UNITS_WHEN_NONE_PERMITTED
+    return max(unit_count, 1) if unit_count else constants.UNITS_WHEN_NONE_PERMITTED
 
 
 def evictions_query():
-    one_year_ago = date.today() - timedelta(days=365) 
     return Eviction.query\
         .with_entities(Eviction.group_id, func.count(Eviction.id).label('eviction_count'))\
-        .filter(Eviction.case_date >= one_year_ago)\
+        .filter(Eviction.case_date >= one_year_ago())\
         .filter(Eviction.group_id.isnot(None))\
         .group_by(Eviction.group_id)
 
@@ -241,20 +321,36 @@ def get_evictions_for_group(group_id):
     return value[1]
 
 
-def code_violations_query():
-    one_year_ago = date.today() - timedelta(days=365) 
-    return CodeCase.query\
-        .with_entities(Property.group_id, func.count(CodeCase.case_id).label('code_violation_count'))\
-        .filter(CodeCase.apply_date >= one_year_ago)\
+def with_case_owner(query):
+    """Join a query on CodeCase to the owner of each case. Returns (query, owner column).
+
+    The owner is whoever owned the property when the case was opened, or the owner on the site for
+    parcels without ownership history. Cases at parcels that aren't on the site are left out.
+    """
+    query = query.join(Property, Property.parcel_id == CodeCase.parcel_id)
+    if not use_ownership_history():
+        return query, Property.group_id
+    query = query.outerjoin(Ownership, and_(
+        Ownership.parcel_id == CodeCase.parcel_id,
+        or_(Ownership.start_date.is_(None), CodeCase.apply_date >= Ownership.start_date),
+        or_(Ownership.until_date.is_(None), CodeCase.apply_date < Ownership.until_date)))
+    return query, func.coalesce(Ownership.owner_key, Property.group_id)
+
+
+def code_violations_query(group_id=None):
+    query, owner = with_case_owner(CodeCase.query)
+    query = query\
+        .with_entities(owner, func.count(CodeCase.case_id).label('code_violation_count'))\
+        .filter(CodeCase.apply_date >= one_year_ago())\
         .filter(CodeCase.case_type == constants.CODE_VIOLATIONS_TYPE)\
-        .join(Property, Property.parcel_id==CodeCase.parcel_id)\
-        .group_by(Property.group_id)
+        .group_by(owner)
+    return query if group_id is None else query.filter(owner == group_id)
 
 def get_all_code_violations_by_group_id():
     return code_violations_query().all()
 
 def get_code_violations_for_group(group_id):
-    value = code_violations_query().filter_by(group_id=group_id).first()
+    value = code_violations_query(group_id).first()
     if value is None:
         return 0
     return value[1]
@@ -262,14 +358,15 @@ def get_code_violations_for_group(group_id):
 def get_landlord_stats(group_id, units_by_group=None):
     if units_by_group is None:
         units_by_group = get_units_by_group()
-    group = units_by_group.get(group_id, {"units": None, "at_least": False, "unclear_properties": 0})
+    group = units_by_group.get(group_id, NO_UNITS)
     total_evictions = get_evictions_for_group(group_id)
     total_code_violations = get_code_violations_for_group(group_id)
 
     denominator = units_for_rate(group["units"])
 
     return {
-        "unit_count": group["units"],
+        "unit_count": shown_units(group["units"]),
+        "unit_count_sold": shown_units(group["units_sold"]),
         "unit_count_at_least": group["at_least"],
         "unit_count_unclear_properties": group["unclear_properties"],
         "evictions_count": total_evictions,
@@ -279,13 +376,18 @@ def get_landlord_stats(group_id, units_by_group=None):
     }
 
 def get_city_average_stats(units_by_group=None):
-    one_year_ago = date.today() - timedelta(days=365) 
-    total_eviction_count = Eviction.query.filter(Eviction.case_date >= one_year_ago).count()
-    total_code_violation_count = CodeCase.query.filter(CodeCase.apply_date >= one_year_ago).filter(CodeCase.case_type == constants.CODE_VIOLATIONS_TYPE).count()
+    """The citywide averages and spread that landlords are graded against.
+
+    The averages count every case, but only units with a permit. Whether landlords with no
+    permitted units belong in the averages and the spread is still to be decided, together with
+    UNITS_WHEN_NONE_PERMITTED. This is the only place that would change.
+    """
+    total_eviction_count = Eviction.query.filter(Eviction.case_date >= one_year_ago()).count()
+    total_code_violation_count = CodeCase.query.filter(CodeCase.apply_date >= one_year_ago()).filter(CodeCase.case_type == constants.CODE_VIOLATIONS_TYPE).count()
     if units_by_group is None:
         units_by_group = get_units_by_group()
     landlords_with_counts = unit_counts(units_by_group)
-    total_unit_count = sum(landlords_with_counts.values())
+    total_unit_count = units_by_group.city_total
 
     evictions_by_group = get_all_evictions_by_group_id()
 
@@ -398,7 +500,7 @@ def get_all_landlords_with_grades():
         add_grade_and_color(stats, city_stats)
         row.update({
             "property_count": property_counts.get(group_id, 0),
-            "unit_count": unit_count,
+            "unit_count": shown_units(unit_count),
             "code_violations_count": violation_count,
             "eviction_count": eviction_count,
             "tenant_complaints_count": None,

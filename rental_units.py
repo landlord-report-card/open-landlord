@@ -417,6 +417,27 @@ def parcel_units(cases, today=None):
 	)
 
 
+def parcel_units_on(cases, last_day):
+	"""Count one parcel's units as they stood on an earlier day: a past owner's last one.
+
+	The city's unit fields were not always fetched for permits older than 24 months. When the
+	permit in force that day is one of those, the building's count today is used instead, or the
+	count is unclear if the building has no permit now.
+	"""
+	known = [c for c in cases if c.apply_date is None or _as_date(c.apply_date) <= last_day]
+	known = [c for c in known if not is_closed_permit(c) or _as_date(c.final_date) <= last_day]
+	then = parcel_units(known, last_day)
+	if then.source != SOURCE_NO_PERMIT:
+		return then
+	not_fetched = [c for c in known if is_closed_permit(c) and _as_date(c.final_date) >= permit_window_start(last_day)
+	               and c.issue_rops is None and c.number_of_units_to_receive_rops is None
+	               and c.units_to_receive_an_rop is None]
+	if not not_fetched:
+		return then
+	now = parcel_units(cases)
+	return now if now.units else ParcelUnits(None, SOURCE_UNCLEAR, unclear_permits=not_fetched)
+
+
 def permit_to_show(cases, today=None):
 	"""The permit a property page names, and whether it is current: (case or None, bool).
 
