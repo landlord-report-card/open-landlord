@@ -1,3 +1,5 @@
+from datetime import date
+
 DEFAULT_PAGE_SIZE = 50
 DEFAULT_PAGE_NUMBER = 1
 DEFAULT_SORT_BY = "property_count"
@@ -50,3 +52,15 @@ SAME_BUILDING_MIN_UNITS = 20
 # Landlords with no permitted units are graded as if they had this many units. How to grade
 # them is still to be decided, so this keeps the site's behavior in one place.
 UNITS_WHEN_NONE_PERMITTED = 1
+
+# Count code cases and rental units for whoever owned the property at the time, from the
+# ownership table. False, or an empty table, counts them all for the owner on the site.
+GRADE_BY_OWNER_AT_THE_TIME = True
+# An owner's units are those of every property they owned in the past year, the same period
+# their cases are counted over. True counts a property owned for part of the year as that
+# share of its units. False counts all of its units.
+UNITS_BY_SHARE_OF_YEAR = False
+# The date the site's own owner list (property and landlord tables) best agrees with. Used when
+# none of a property's owner names match the landlord the site lists. Update it when the owner
+# data is refreshed.
+SITE_OWNERS_AS_OF = date(2025, 3, 1)
