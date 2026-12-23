@@ -1,10 +1,12 @@
 import sys
+import constants
 import requests
 import json
 import time
 import logging
 from datetime import datetime, timedelta, timezone
 from dateutil.relativedelta import relativedelta
+from sqlalchemy import func, inspect, or_
 from sqlalchemy.exc import SQLAlchemyError
 from models import db, CodeCase, CodeViolation, DataLoad, sync_data_load_id_sequence
 from app import app
@@ -19,6 +21,11 @@ MAX_TRIES = 5
 REQUEST_TIMEOUT = 120
 # A new pull must hold at least this share of the rows already loaded, or nothing is replaced.
 MIN_SHARE_OF_EXISTING = 0.95
+# How many older permits to fetch unit fields for in one run. There are about 31,000, so
+# fetching them all takes about four runs.
+BACKFILL_PER_RUN = 10000
+# Violations are fetched again until a case has been closed this long.
+VIOLATIONS_SETTLE_DAYS = 90
 
 
 class PullError(Exception):
@@ -36,20 +43,22 @@ HEADERS = {
 }
 
 def get_custom_fields(rop_entity_id):
-	request_body = CUSTOM_FIELDS_REQUEST_TEMPLATE
-	request_body["EntityId"] = rop_entity_id
+	request_body = dict(CUSTOM_FIELDS_REQUEST_TEMPLATE, EntityId=rop_entity_id)
 	for attempt in range(MAX_TRIES):
-		r = requests.post(CUSTOM_FIELDS_URL, json=request_body, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-		if "Success" in r.json():
-			break
-		logging.error(f"Rental permit details for {rop_entity_id} failed (attempt {attempt + 1} of {MAX_TRIES}). Trying again.")
+		try:
+			body = requests.post(CUSTOM_FIELDS_URL, json=request_body, headers=HEADERS, timeout=REQUEST_TIMEOUT).json()
+			if body.get("Success") or body.get("Result"):
+				break
+			problem = str(body)[:300]
+		except (requests.RequestException, ValueError) as e:
+			problem = e
+		logging.error(f"Rental permit details for {rop_entity_id} failed (attempt {attempt + 1} of {MAX_TRIES}): {problem}")
 		time.sleep(2 * (attempt + 1))
 	else:
 		raise PullError(f"Rental permit details for {rop_entity_id} failed {MAX_TRIES} times.")
 
-	results = r.json()
-	# time.sleep(2)
-	return results["Result"]["CustomGroups"][0]["CustomFields"]
+	groups = (body.get("Result") or {}).get("CustomGroups") or [{}]
+	return groups[0].get("CustomFields") or []
 
 def month_starts(first_year, last_month_start):
 	"""Yield the first day of every month from January of first_year through last_month_start."""
@@ -132,40 +141,123 @@ def record_load(dataset, row_count):
 	                        row_count=row_count, source="City of Albany code case search"))
 
 
-def handle_custom_fields(code_case):
-	custom_fields_to_return = {
-		"number_of_residential_units_in_building": None,
-		"number_of_units_to_receive_rops": None,
-		"units_to_receive_an_rop": None,
-		"issue_rops": None
-	}
+PERMIT_FIELDS = {
+	"NumberofResidentialUnitsinbuilding": "number_of_residential_units_in_building",
+	"NumberofUnitstoReceiveROPs": "number_of_units_to_receive_rops",
+	"UnitstoReceiveanROP": "units_to_receive_an_rop",
+	"ISSUEROPS": "issue_rops",
+}
 
-	if code_case["FinalDate"] is None or code_case["CaseType"] != "ROP":
-		return custom_fields_to_return
 
-	final_datetime = datetime.strptime(code_case["FinalDate"][:19], '%Y-%m-%dT%H:%M:%S')
-	rop_validity = datetime.now() - relativedelta(years=2)
+def parse_api_time(value):
+	return datetime.strptime(value[:19], '%Y-%m-%dT%H:%M:%S') if value else None
 
-	if final_datetime > rop_validity:
-		custom_fields_for_case = get_custom_fields(code_case["CaseId"])
 
-		for field in custom_fields_for_case:
-			if field["FieldName"] == "NumberofResidentialUnitsinbuilding":
-				custom_fields_to_return["number_of_residential_units_in_building"] = field["Value"]
-			elif field["FieldName"] == "NumberofUnitstoReceiveROPs":
-				custom_fields_to_return["number_of_units_to_receive_rops"] = field["Value"]
-			elif field["FieldName"] == "UnitstoReceiveanROP":
-				custom_fields_to_return["units_to_receive_an_rop"] = field["Value"]
-			elif field["FieldName"] == "ISSUEROPS":
-				custom_fields_to_return["issue_rops"] = field["Value"]
-	   
-	return custom_fields_to_return
+def is_settled_permit(code_case):
+	"""A permit the city is done with, so its unit fields only need to be fetched once.
+
+	That is one finalized over 24 months ago, or one with the status In Compliance, which
+	the city stopped using in 2017 and which mostly has no final date.
+	"""
+	if code_case["CaseStatus"] == "In Compliance":
+		return True
+	final_date = parse_api_time(code_case["FinalDate"])
+	return final_date is not None and final_date <= datetime.now() - timedelta(days=constants.ROP_VALID_DAYS)
+
+
+def fetch_permit_fields(code_case):
+	fields = dict.fromkeys(PERMIT_FIELDS.values())
+	for field in get_custom_fields(code_case["CaseId"]):
+		if field["FieldName"] in PERMIT_FIELDS:
+			fields[PERMIT_FIELDS[field["FieldName"]]] = field["Value"]
+	# An empty text means "fetched, and blank at the city". None means never fetched.
+	if fields["units_to_receive_an_rop"] is None:
+		fields["units_to_receive_an_rop"] = ""
+	return fields
+
+
+def stored_permit_fields():
+	"""The unit fields already loaded for each permit, with the status and final date they go with."""
+	rows = db.session.query(
+		CodeCase.case_id, CodeCase.case_status, CodeCase.final_date,
+		*(getattr(CodeCase, column) for column in PERMIT_FIELDS.values())
+	).filter(CodeCase.case_type == constants.ROP_TYPE, CodeCase.units_to_receive_an_rop.isnot(None))
+	return {row.case_id: row for row in rows}
+
+
+def get_permit_fields(code_cases, stored):
+	"""Unit fields for every rental permit, as a map from case id to its fields.
+
+	Current and unfinished permits are fetched on every run. Settled ones are fetched once
+	and then reused, at most BACKFILL_PER_RUN new ones a run, newest first, so the first runs
+	don't take hours longer. Until its turn comes, a settled permit's fields stay None.
+	"""
+	permit_fields = {}
+	active, waiting = [], []
+	for code_case in code_cases:
+		if code_case["CaseType"] != constants.ROP_TYPE:
+			continue
+		if not is_settled_permit(code_case):
+			active.append(code_case)
+			continue
+		row = stored.get(code_case["CaseId"])
+		final_date = parse_api_time(code_case["FinalDate"])
+		if row is not None and row.case_status == code_case["CaseStatus"] \
+				and (row.final_date and row.final_date.replace(microsecond=0)) == final_date:
+			permit_fields[code_case["CaseId"]] = {column: getattr(row, column) for column in PERMIT_FIELDS.values()}
+		else:
+			waiting.append(code_case)
+
+	waiting.sort(key=lambda c: c["FinalDate"] or c["ApplyDate"] or "", reverse=True)
+	backfill = waiting[:BACKFILL_PER_RUN]
+	logging.error(f"Rental permits: fetching {len(active)} current, {len(backfill)} of {len(waiting)} older ones "
+	              f"not fetched before, reusing {len(permit_fields)}")
+
+	for count, code_case in enumerate(active):
+		if count % 500 == 0:
+			logging.error(f"Processing rental permit {count} of {len(active)}...")
+		permit_fields[code_case["CaseId"]] = fetch_permit_fields(code_case)
+
+	for count, code_case in enumerate(backfill):
+		if count % 500 == 0:
+			logging.error(f"Processing older rental permit {count} of {len(backfill)}...")
+		try:
+			permit_fields[code_case["CaseId"]] = fetch_permit_fields(code_case)
+		except PullError as e:
+			# The site doesn't use these for its counts. Leave the rest for the next run.
+			logging.error(f"Stopped fetching older permits: {e}")
+			break
+	return permit_fields
+
+
+def settled_violations_cutoff():
+	"""Violations of cases finalized before this were last fetched well after the case closed, so
+	they are kept as they are. None (fetch everything) when there is no earlier load to rely on."""
+	last_load = None
+	if inspect(db.engine).has_table(DataLoad.__tablename__):
+		last_load = db.session.query(func.max(DataLoad.loaded_at)).filter(DataLoad.dataset == "code_violations").scalar()
+	return last_load - timedelta(days=VIOLATIONS_SETTLE_DAYS) if last_load else None
 
 
 def populate_violations():
 	with app.app_context():
 		# Get all code cases of type code enforcement
 		code_enforcement_cases = CodeCase.query.filter(CodeCase.case_type == 'CODE ENFORCEMENT')
+
+		# Keep the violations of cases that closed long ago, and fetch the rest. This saves about
+		# two thirds of the requests. A case with none stored is always fetched.
+		replaced = CodeViolation.query
+		cutoff = settled_violations_cutoff()
+		if cutoff is not None:
+			settled = db.session.query(CodeCase.case_id).filter(
+				CodeCase.case_type == 'CODE ENFORCEMENT', CodeCase.final_date < cutoff)
+			replaced = replaced.filter(or_(CodeViolation.code_case_id.is_(None), CodeViolation.code_case_id.notin_(settled)))
+			has_violations = db.session.query(CodeViolation.code_case_id).filter(CodeViolation.code_case_id.isnot(None))
+			code_enforcement_cases = code_enforcement_cases.filter(or_(
+				CodeCase.final_date.is_(None), CodeCase.final_date >= cutoff, CodeCase.case_id.notin_(has_violations)))
+		existing_count = CodeViolation.query.count()
+		kept_count = existing_count - replaced.count()
+		logging.error(f"Keeping {kept_count} violations of cases closed long ago")
 		code_violations = []
 
 		total = code_enforcement_cases.count()
@@ -204,11 +296,11 @@ def populate_violations():
 				}
 				code_violations.append(CodeViolation(**violations_json))
 
-		check_new_count("Code violations", len(code_violations), db.session.query(CodeViolation).count())
+		check_new_count("Code violations", kept_count + len(code_violations), existing_count)
 		logging.error("Writing out code violations...")
-		db.session.query(CodeViolation).delete()
+		replaced.delete(synchronize_session=False)
 		db.session.bulk_save_objects(code_violations)
-		record_load("code_violations", len(code_violations))
+		record_load("code_violations", kept_count + len(code_violations))
 		try:
 			db.session.commit()
 		except SQLAlchemyError as e:
@@ -222,6 +314,12 @@ def populate_violations():
 
 def populate_code_cases():
 	json_results = build_full_code_case_results()
+	with app.app_context():
+		stored = stored_permit_fields()
+		db.session.close()  # don't hold a connection open through hours of requests
+	permit_fields = get_permit_fields(json_results, stored)
+	no_fields = dict.fromkeys(PERMIT_FIELDS.values())
+
 	code_case_objects = []
 	total = len(json_results)
 	count = 0
@@ -230,7 +328,7 @@ def populate_code_cases():
 			logging.error(f"Processing code case {count} of {total}...")
 		count = count + 1
 
-		custom_fields = handle_custom_fields(code_case)
+		custom_fields = permit_fields.get(code_case["CaseId"], no_fields)
 		
 		address1 = "" if code_case["Address"] is None else code_case["Address"]["AddressLine1"]
 		address2 = "" if code_case["Address"] is None else code_case["Address"]["AddressLine2"]

@@ -262,8 +262,9 @@ def get_landlord_evictions(group_id):
 @cross_origin()
 def get_landlord_grades(group_id):
     landlord = Landlord.query.filter_by(group_id=group_id).first().as_dict()
-    city_stats = utils.get_city_average_stats()
-    landlord_stats = utils.get_landlord_stats(group_id)
+    units_by_group = utils.get_units_by_group()
+    city_stats = utils.get_city_average_stats(units_by_group)
+    landlord_stats = utils.get_landlord_stats(group_id, units_by_group)
 
     grades = utils.add_grade_and_color(landlord_stats, city_stats)
     grades.update(landlord)
@@ -333,52 +334,11 @@ def get_property(id):
 
     property_obj = Property.query.get(id).as_dict()
 
-    two_years_ago = date.today() - timedelta(days=730)
     one_year_ago = date.today() - timedelta(days=365)
 
-    # MOST RECENT ROP (valid OR expired)
-    most_recent_rop = db.session.query(CodeCase).filter(
-        CodeCase.parcel_id == property_obj["parcel_id"],
-        CodeCase.case_type == constants.ROP_TYPE,
-        CodeCase.case_status == "Closed"
-    ).order_by(
-        CodeCase.final_date.desc()
-    ).first()
+    property_obj.update(utils.get_property_permit_info(property_obj["parcel_id"]))
 
-    # MOST RECENT VALID ROP
-    recent_rop = db.session.query(CodeCase).filter(
-        CodeCase.parcel_id == property_obj["parcel_id"],
-        CodeCase.case_type == constants.ROP_TYPE,
-        CodeCase.case_status == "Closed",
-        CodeCase.final_date >= two_years_ago
-    ).order_by(
-        CodeCase.final_date.desc()
-    ).first()
-
-    # Active / Expired Logic
-    property_obj["has_rop"] = recent_rop is not None
-
-    property_obj["expired_rop"] = (
-        most_recent_rop is not None and recent_rop is None
-    )
-
-    # Unit Count (VALID ROP ONLY)
-    if recent_rop and recent_rop.number_of_units_to_receive_rops:
-        property_obj["unit_count"] = int(recent_rop.number_of_units_to_receive_rops)
-    else:
-        property_obj["unit_count"] = 0
-
-    # ROP Fields (MOST RECENT ROP)
-    if most_recent_rop:
-        property_obj["rop_case_id"] = most_recent_rop.case_id
-        property_obj["rop_case_number"] = most_recent_rop.case_number
-        property_obj["rop_issue_date"] = most_recent_rop.final_date
-    else:
-        property_obj["rop_case_id"] = None
-        property_obj["rop_case_number"] = None
-        property_obj["rop_issue_date"] = None
-
-    # Unsafe / Unfit Case (unchanged)
+    # Unsafe / Unfit Case
     unsafe_unfit = CodeCase.query.filter(
         CodeCase.parcel_id == property_obj["parcel_id"],
         CodeCase.case_type == constants.UNSAFE_UNFIT_TYPE,
