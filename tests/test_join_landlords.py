@@ -123,3 +123,20 @@ def test_loaded_ownership_follows_the_join(run, client):
 	db.session.add(Ownership(parcel_id="p1", owner_name="OWNER 2", owner_key="g2", start_date=RECENT))
 	assert run([pair(1, 2, "same")], "--apply") == 0
 	assert {k for k, in db.session.query(Ownership.owner_key)} == {"g1"}
+
+
+def test_former_owner_without_a_page_joins(run):
+	db.session.add(Alias(name="OWNER OLD", group_id="former"))
+	assert run([pair("OLD", 1, "same", old_group="former")], "--apply") == 0
+	assert site()["aliases"]["OWNER OLD"] == "g1"
+	assert site()["landlords"] == ["g1", "g2", "g3"]
+
+
+def test_two_groups_the_site_shows_under_one_name(run):
+	# "Oak and Elm, LLC" is a name of g4, but its property is listed under g5, shown as "Oak & Elm Llc".
+	for group_id, name in (("g4", "Oak and Elm, LLC"), ("g5", "Oak & Elm Llc")):
+		db.session.add(Landlord(name=name, group_id=group_id))
+		db.session.add(Alias(name=name, group_id=group_id))
+	row = dict(pair(1, 1, "same", old_group="g4", new_group="g5"), old_name="Oak and Elm, LLC", new_name="Oak and Elm, LLC")
+	assert run([row], "--apply") == 0
+	assert site()["aliases"]["Oak and Elm, LLC"] == site()["aliases"]["Oak & Elm Llc"]
