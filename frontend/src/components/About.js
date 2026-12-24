@@ -16,6 +16,7 @@ export default function About () {
 
             <p><strong>Grading</strong></p>
             <p>All grades are assigned automatically using <a href="https://en.wikipedia.org/wiki/Academic_grading_in_the_United_States#Rank-based_grading">Rank-Based Grading</a> with standard deviations. The top grade, A, is given for performance that exceeds the mean by more than 1.5 standard deviations, a B for performance between 0.5 and 1.5 standard deviations above the mean, etc.</p>
+            <p>A landlord is graded only when the city has a current rental permit that shows how many units they rent. The others show “No permitted units on file” with their eviction and code case counts, and are left out of the averages.</p>
 
             <p><strong>Contact Us</strong></p>
             <p>If you have feedback on the site or wish to get into contact with the developers and maintainers of the site, you can email us at <a href="mailto:info@albanylandlord.com">info@albanylandlord.com</a></p>

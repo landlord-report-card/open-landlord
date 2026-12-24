@@ -209,12 +209,15 @@ def test_owner_not_on_the_site_keeps_their_cases(client):
     assert rows["OWNER 1"]["code_violations_count"] == 0
 
 
-def test_no_permitted_units_are_still_graded_as_one_unit(client):
-    db.session.add(Eviction(caseid="e", case_date=ago(5), group_id="g3"))
-    own("p3", "g3")
+def test_owners_not_on_the_site_stay_out_of_the_averages(client):
+    permit("r1", "p1", 10, 300)
+    permit("r2", "p2", 10, 300)
+    own("p1", "g1")
+    own("p2", "unlisted:SOMEONE")
+    code_case("c1", "p1", 50)
+    code_case("c2", "p2", 50)
     db.session.commit()
-    body = grades(client, "g3")
-    assert (body["unit_count"], body["evictions_per_unit"]) == (None, 1)
+    assert utils.get_city_average_stats()["mean_code_violations_per_unit"] == 1 / 10
 
 
 def test_parcel_units_on_an_earlier_day():
