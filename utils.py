@@ -51,12 +51,14 @@ def get_enriched_landlord(landlord_id):
 
 def add_grade_and_color(landlord_stats, average_stats):
     """Add each component's grade. They are None for a landlord with no unit count to divide by."""
+    total_cases = sum(landlord_stats[f"{component}_count"] for component in constants.GRADE_COMPONENTS)
+    too_few_cases = total_cases < constants.MIN_CASES_TO_LOWER_GRADE
     for component in constants.GRADE_COMPONENTS:
         if landlord_stats[f"{component}_per_unit"] is None:
             for field in ("color", "grade", "grade_value"):
                 landlord_stats[f"{component}_{field}"] = None
             continue
-        grade_and_color = get_stats_grade_and_color(landlord_stats[f"{component}_per_unit"],
+        grade_and_color = get_stats_grade_and_color(0 if too_few_cases else landlord_stats[f"{component}_per_unit"],
                                                     average_stats[f"mean_{component}_per_unit"], 
                                                     average_stats[f"std_dev_{component}"])
 
@@ -504,6 +506,8 @@ def get_all_landlords_with_grades():
         violation_count = violations.get(group_id, 0)
 
         stats = {
+            "evictions_count": eviction_count,
+            "code_violations_count": violation_count,
             "evictions_per_unit": per_unit(eviction_count, unit_count),
             "code_violations_per_unit": per_unit(violation_count, unit_count),
         }
