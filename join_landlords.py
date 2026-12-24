@@ -15,7 +15,8 @@ What it changes
 - The landlord with the most properties stays, and keeps its page. A tie goes to the one with the most cases.
 - Every name, property and eviction of the others moves to it, and their emptied landlord rows are removed.
   Links to the removed pages stop working.
-- A name that isn't on the site yet becomes one of the landlord's names, so its past cases count too.
+- A former owner the refresh added as a name without a page joins the same way.
+- A name that isn't on the site at all becomes one of the landlord's names, so its past cases count too.
 - Joins chain: if A is B and B is C, all three become one landlord.
 
 It stops without changing anything when a joined landlord would hold two names someone decided are
@@ -30,6 +31,7 @@ from collections import Counter, defaultdict
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import OperationalError
 
+import ownership
 from app import app
 from link_eviction_groups import LOCK_TIMEOUT
 from models import db, Alias, Eviction, Landlord, Ownership, Property
@@ -60,9 +62,10 @@ class Plan:
 		self.moved_to = {}           # group id -> the group it joins
 		self.new_aliases = {}        # name -> group id
 		self.removed_landlords = []  # landlord row ids
+		self.without_page = set()    # groups that join another and never had a landlord row
 		self.moved = Counter()       # table -> rows that move
 		self.landlords = []          # (name that stays, [names that join it])
-		self.skipped = []            # pairs that can't be joined because neither name is on the site
+		self.skipped = []            # pairs that can't be joined because neither has a landlord page
 		self.problems = []           # reasons not to save
 		self.report = []
 
@@ -105,19 +108,26 @@ def make_plan(joins, different, split_rows, aliases, landlords, properties, evic
 	rows_of = defaultdict(list)
 	for row_id, name, group_id in landlords:
 		rows_of[group_id].append((row_id, name))
+	group_ids = set(rows_of) | {group_id for _, _, group_id in aliases}
+
+	def shown_alike(a, b):
+		"""The site shows two groups under one name: "Oak & Elm LLC" and "Oak and Elm, LLC"."""
+		return bool({ownership._same_words(n) for _, n in rows_of[a]} & {ownership._same_words(n) for _, n in rows_of[b]})
 
 	def place(name, group_id):
 		"""("group", id) for a name on the site, or ("name", key) for one that isn't."""
 		_, found, how = lookup.resolve(name.strip())
 		if how == "ambiguous":
 			raise ValueError("%s is in more than one landlord group." % name)
-		if found and group_id in rows_of and found != group_id:
-			raise ValueError("%s is no longer in the group it had when this was decided." % name)
-		if found or group_id in rows_of:
+		if found and group_id in group_ids and found != group_id:
+			if not shown_alike(found, group_id):
+				raise ValueError("%s is no longer in the group it had when this was decided." % name)
+			return "group", group_id
+		if found or group_id in group_ids:
 			return "group", found or group_id
 		return "name", name_key(name)
 
-	spelling, direct = {}, set()
+	spelling = {}
 	for row in joins:
 		try:
 			ends = [place(row[side + "_name"], row[side + "_group_id"]) for side in ("old", "new")]
@@ -128,21 +138,19 @@ def make_plan(joins, different, split_rows, aliases, landlords, properties, evic
 			if end[0] == "name":
 				spelling.setdefault(end, " ".join(row[side + "_name"].split())[:NAME_MAX].strip())
 		clusters.join(*ends)
-		direct.add(frozenset(ends))
 
 	parcels = Counter(group_id for _, _, group_id in properties)
 	cases = Counter(group_id for _, _, group_id in evictions)
 	target_of = {}
 	for members in clusters.all():
 		groups = [value for kind, value in members if kind == "group"]
-		if not groups:
-			plan.skipped.append(" and ".join(sorted(spelling[m] for m in members)))
+		# The refresh adds former owners as names without a landlord page. They can join one, but not be the one that stays.
+		shown = [g for g in groups if rows_of.get(g)]
+		if not shown:
+			plan.skipped.append(" and ".join(sorted([spelling[m] for m in members if m in spelling]
+			                                        + [n for _, n, g in aliases if g in groups])))
 			continue
-		missing = [g for g in groups if not rows_of[g]]
-		if missing:
-			plan.problems.append("No landlord row for group %s." % ", ".join(missing))
-			continue
-		stays = min(groups, key=lambda g: (-parcels[g], -cases[g], rows_of[g][0][0]))
+		stays = min(shown, key=lambda g: (-parcels[g], -cases[g], rows_of[g][0][0]))
 		joined = []
 		for kind, value in members:
 			target_of[(kind, value)] = stays
@@ -152,7 +160,12 @@ def make_plan(joins, different, split_rows, aliases, landlords, properties, evic
 				plan.note("name added", spelling[(kind, value)], "wasn't on the site", "", stays)
 			elif value != stays:
 				plan.moved_to[value] = stays
-				for row_id, name in rows_of[value]:
+				if not rows_of.get(value):
+					former = sorted(n for _, n, g in aliases if g == value)
+					joined += former
+					plan.without_page.add(value)
+					plan.note("former owner joined", "; ".join(former), "now part of %s" % rows_of[stays][0][1], value, stays)
+				for row_id, name in rows_of.get(value, []):
 					plan.removed_landlords.append(row_id)
 					joined.append(name)
 					plan.note("landlord joined", name, "now part of %s" % rows_of[stays][0][1], value, stays)
@@ -179,8 +192,7 @@ def make_plan(joins, different, split_rows, aliases, landlords, properties, evic
 		if a is not None and a == b and a in touched:
 			plan.problems.append("%s and %s were decided different, but other joins put them together." % (row["old_name"], row["new_name"]))
 
-	# Names a person split apart must not come back together through a chain of joins. A pair that was
-	# itself decided "same" is the newer decision, but it needs the split changed first.
+	# Names a person split apart must not come back together. Change the split first if they should.
 	names_after = defaultdict(list)
 	for _, name, group_id in aliases:
 		after = plan.moved_to.get(group_id, group_id)
@@ -248,6 +260,7 @@ def save(plan):
 		after = counts(conn)
 		before["landlord"] -= len(plan.removed_landlords)
 		before["alias"] += len(plan.new_aliases)
+		before["alias rows with no landlord"] -= sum(1 for r in plan.report if r["change"] == "alias moved" and r["old_group_id"] in plan.without_page)
 		if before != after:
 			raise RuntimeError("Row counts are not what they should be, so nothing was saved: %s, not %s" % (after, before))
 	return has_ownership
@@ -277,7 +290,7 @@ def main(argv=None):
 		for name, joined in sorted(plan.landlords):
 			print("    %s  <-  %s" % (name, "; ".join(joined)))
 		for names in plan.skipped:
-			print("Skipped, neither name is on the site: %s" % names)
+			print("Skipped, neither has a landlord page: %s" % names)
 		if args.report:
 			with open(args.report, "w", newline="", encoding="utf-8") as f:
 				writer = csv.DictWriter(f, REPORT_FIELDS)
