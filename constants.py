@@ -56,6 +56,8 @@ UNITS_WHEN_NONE_PERMITTED = 1
 # Count code cases and rental units for whoever owned the property at the time, from the
 # ownership table. False, or an empty table, counts them all for the owner on the site.
 GRADE_BY_OWNER_AT_THE_TIME = True
+# The ownership history starts here, so lists of older code cases go back no further.
+OWNERSHIP_RECORDS_START = date(2017, 1, 1)
 # An owner's units are those of every property they owned in the past year, the same period
 # their cases are counted over. True counts a property owned for part of the year as that
 # share of its units. False counts all of its units.

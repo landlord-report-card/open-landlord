@@ -296,8 +296,81 @@ body > #root > div {
 }
 
 
+/* Code violations on the landlord and property pages */
 
+.case-list {
+  max-width: none;
+  --bs-card-spacer-x: 1rem;
+  --bs-card-spacer-y: 1rem;
+}
 
+.case-list .card-body {
+  padding-top: 1rem;
+}
 
+.case-table td, .case-table th {
+  overflow-wrap: anywhere;
+}
 
+.case-table .case-number, .case-table .case-status {
+  white-space: nowrap;
+}
 
+.case-table .case-issued {
+  width: 24%;
+}
+
+.case-table.with-address .case-issued {
+  width: 17%;
+}
+
+.case-tag {
+  display: inline-block;
+  margin-top: .25rem;
+  padding: .1rem .5rem;
+  border-radius: .375rem;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.case-tag-owner {
+  background-color: #e2e3e5;
+  color: #2f3338;
+}
+
+.case-tag-changed {
+  background-color: #fff3cd;
+  color: #664d03;
+}
+
+/* On phones and small tablets each case is a block instead of a table row. */
+@media (max-width: 991px) {
+  .case-table, .case-table tbody {
+    display: block;
+  }
+  .case-table thead {
+    display: none;
+  }
+  .case-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: .75rem;
+    padding: .75rem;
+    border: 1px solid #dee2e6;
+    border-top-width: 0;
+  }
+  .case-table tr:first-child {
+    border-top-width: 1px;
+  }
+  .case-table td {
+    padding: 0;
+    border: 0;
+    grid-column: 1 / -1;
+  }
+  .case-table td.case-number { grid-column: 1; }
+  .case-table td.case-status { grid-column: 2; order: 1; }
+  .case-table td.case-description { order: 2; }
+  .case-table td.case-code { order: 3; }
+  .case-table td.case-issued, .case-table.with-address td.case-issued { order: 4; width: auto; }
+}

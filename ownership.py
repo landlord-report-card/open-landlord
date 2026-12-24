@@ -64,11 +64,20 @@ def read_history(path):
 	return dict(parcels)
 
 
-def read_confirmed_renames(path):
-	"""The changes a person marked as one owner in possible-same-owner.csv: {(parcel, change date)}."""
+def _read_decisions(path, answers):
 	with open(path, encoding="utf-8-sig", newline="") as f:
 		return {(r["parcel"], _day(r["change_date"])) for r in csv.DictReader(f)
-		        if r["decision"].strip().lower() in ("same", "same owner", "yes")}
+		        if r["decision"].strip().lower() in answers}
+
+
+def read_confirmed_renames(path):
+	"""The changes a person marked as one owner in possible-same-owner.csv: {(parcel, change date)}."""
+	return _read_decisions(path, ("same", "same owner", "yes"))
+
+
+def read_rejected_renames(path):
+	"""The changes a person marked as two different owners there."""
+	return _read_decisions(path, ("different", "different owner", "different owners", "no"))
 
 
 class OwnerNames:
@@ -139,7 +148,7 @@ def join_confirmed(rows, keys, is_confirmed):
 	return keys
 
 
-def ownership_records(history, site_groups, aliases, is_confirmed=lambda row: False):
+def ownership_records(history, site_groups, aliases, is_confirmed=lambda row: False, is_rejected=lambda row: False):
 	"""Rows for the ownership table: one per parcel on the site and owner.
 
 	site_groups: {parcel_id: group_id} from the property table.
@@ -159,6 +168,62 @@ def ownership_records(history, site_groups, aliases, is_confirmed=lambda row: Fa
 				"parcel_id": parcel_id, "owner_name": row.owner_name[:250], "owner_key": key[:256],
 				"start_date": midnight(row.start), "until_date": midnight(row.until),
 				"start_earliest": midnight(row.start_earliest), "start_latest": midnight(row.start_latest),
-				"possible_rename": bool(row.possible_rename),
+				"possible_rename": bool(row.possible_rename) and not is_rejected(row),
 			})
 	return records
+
+
+# How a case relates to one owner of the property: see case_owner().
+OWNER, EARLIER_OWNER, LATER_OWNER = "owner", "earlier owner", "later owner"
+CHANGING, UNKNOWN = "changing", "unknown"
+
+
+def same_owner_periods(periods, owner_key):
+	"""Positions of the periods that are this owner, or may be: one parcel's Ownership rows, oldest first.
+
+	A neighboring owner counts when the change between them may only be a new name and no person
+	has decided yet, so that nobody is called a different owner by mistake.
+	"""
+	found = {i for i, period in enumerate(periods) if period.owner_key == owner_key}
+	for i in range(1, len(periods)):
+		if periods[i].possible_rename and i - 1 in found:
+			found.add(i)
+	for i in range(len(periods) - 1, 0, -1):
+		if periods[i].possible_rename and i in found:
+			found.add(i - 1)
+	return found
+
+
+def case_owner(periods, owner_key, opened):
+	"""Whether a case opened on this date falls under owner_key.
+
+	periods: the parcel's Ownership rows, oldest first. opened: a datetime.
+	Returns OWNER, EARLIER_OWNER or LATER_OWNER, CHANGING when an ownership change without an exact
+	date could put it on either side, or UNKNOWN when there is no record of the owner then.
+	"""
+	ours = same_owner_periods(periods, owner_key)
+	if not ours or opened is None:
+		return UNKNOWN
+	opened = opened.replace(hour=0, minute=0, second=0, microsecond=0)
+
+	possible = set()
+	for i, period in enumerate(periods):
+		after = periods[i + 1] if i + 1 < len(periods) else None
+		if period.start_date and opened < (period.start_earliest or period.start_date):
+			continue
+		if after and after.start_date:
+			inexact = after.start_earliest and after.start_latest and after.start_earliest < after.start_latest
+			if opened > after.start_latest if inexact else opened >= after.start_date:
+				continue
+		possible.add(i)
+	# The first owner was there by start_latest. Who was there before that isn't known.
+	first = periods[0]
+	before_records = first.start_date is None and first.start_latest is not None and opened < first.start_latest
+
+	if not possible or (before_records and 0 in ours):
+		return UNKNOWN
+	if possible <= ours:
+		return OWNER
+	if possible & ours:
+		return CHANGING
+	return EARLIER_OWNER if max(possible) < max(ours) else LATER_OWNER

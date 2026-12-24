@@ -1,6 +1,6 @@
 from decimal import Decimal
-from datetime import date, timedelta
-from models import db, Landlord, Property, Alias, Eviction, CodeCase, Ownership
+from datetime import date, datetime, timedelta
+from models import db, Landlord, Property, Alias, Eviction, CodeCase, CodeViolation, Ownership
 from collections import defaultdict
 from sqlalchemy.sql import func
 from sqlalchemy import and_, or_
@@ -10,6 +10,7 @@ import usaddress
 import re
 import constants
 import math
+import ownership
 import rental_units
 import utils
 import statistics
@@ -354,6 +355,88 @@ def get_code_violations_for_group(group_id):
     if value is None:
         return 0
     return value[1]
+
+def _violations_query(older):
+    """Code violations with their case, newest first: the past year, or everything older on record."""
+    query = db.session.query(
+            CodeViolation.code_violation_id, CodeViolation.code_number, CodeViolation.code_description,
+            CodeViolation.status, CodeCase.case_id, CodeCase.case_number, CodeCase.apply_date, CodeCase.parcel_id)\
+        .select_from(CodeViolation)\
+        .join(CodeCase, CodeCase.case_id == CodeViolation.code_case_id)\
+        .order_by(CodeCase.apply_date.desc(), CodeCase.case_number, CodeViolation.code_violation_id)
+    if older:
+        return query.filter(CodeCase.apply_date >= constants.OWNERSHIP_RECORDS_START, CodeCase.apply_date < one_year_ago())
+    return query.filter(CodeCase.apply_date >= one_year_ago())
+
+
+def _violation_dict(row):
+    return {
+        "code_violation_id": row.code_violation_id, "code_number": row.code_number,
+        "code_description": row.code_description, "status": row.status,
+        "case_id": row.case_id, "case_number": row.case_number,
+        "issue_date": row.apply_date,  # the day the case was opened
+    }
+
+
+def _ownership_periods(parcel_ids):
+    """Map each parcel to its Ownership rows, oldest first. Empty without ownership history."""
+    periods = defaultdict(list)
+    if parcel_ids and use_ownership_history():
+        for period in Ownership.query.filter(Ownership.parcel_id.in_(list(parcel_ids))).order_by(Ownership.id):
+            periods[period.parcel_id].append(period)
+        for rows in periods.values():
+            rows.sort(key=lambda period: period.start_date or datetime.min)
+    return periods
+
+
+def get_landlord_violations(group_id, older=False):
+    """Violations from cases opened while this landlord owned the property, the cases their grade counts.
+
+    since_sold: they no longer own it. ownership_changed: it changed hands around then, so the case
+    could belong to the other owner. Older cases need ownership history, or they'd all go to
+    the current owner.
+    """
+    if older and not use_ownership_history():
+        return []
+    query, owner = with_case_owner(_violations_query(older))
+    rows = query.filter(owner == group_id)\
+        .add_columns(Property.id.label("property_id"), Property.address, Property.group_id.label("site_owner")).all()
+    periods = _ownership_periods({row.parcel_id for row in rows})
+
+    results = []
+    for row in rows:
+        history = periods.get(row.parcel_id, [])
+        whose = ownership.case_owner(history, group_id, row.apply_date)
+        if older and whose == ownership.UNKNOWN and history:
+            continue  # opened before the records say who the owner was
+        sold = bool(history) and row.site_owner != group_id \
+            and len(history) - 1 not in ownership.same_owner_periods(history, group_id)
+        results.append({
+            **_violation_dict(row), "property_id": row.property_id, "address": row.address,
+            "since_sold": sold, "ownership_changed": whose == ownership.CHANGING,
+        })
+    return results
+
+
+def get_property_violations(property_obj, older=False):
+    """Every violation at a property, whoever owned it.
+
+    previous_owner: opened before the owner shown on the page took over. ownership_changed: opened
+    around the time they did. Neither is set while the change may only be a new name.
+    """
+    if older and not use_ownership_history():
+        return []
+    rows = _violations_query(older).filter(CodeCase.parcel_id == property_obj.parcel_id).all()
+    periods = _ownership_periods({property_obj.parcel_id})[property_obj.parcel_id]
+    results = []
+    for row in rows:
+        whose = ownership.case_owner(periods, property_obj.group_id, row.apply_date)
+        results.append({
+            **_violation_dict(row), "previous_owner": whose == ownership.EARLIER_OWNER,
+            "ownership_changed": whose == ownership.CHANGING,
+        })
+    return results
+
 
 def get_landlord_stats(group_id, units_by_group=None):
     if units_by_group is None:
