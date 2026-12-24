@@ -55,10 +55,12 @@ SAME_BUILDING_MIN_UNITS = 20
 # graded like everyone else. A number here instead of None grades them as if they had that many units.
 UNITS_WHEN_NONE_PERMITTED = None
 
-# How many cases (evictions and code violations together) a landlord needs in the past year before
-# they can lower the grade. 1 grades every case. 2 grades a landlord with a single case as if they
-# had none. The averages count every case either way.
-MIN_CASES_TO_LOWER_GRADE = 1
+# The worst grade that a landlord's only case in the past year (evictions and code violations
+# together) can get. The averages count every case either way.
+#   None     the case counts in full
+#   GRADE_C  the landlord gets a B- overall
+#   GRADE_A  the case is ignored, for an A overall
+SINGLE_CASE_WORST_GRADE = None
 
 # Count code cases and rental units for whoever owned the property at the time, from the
 # ownership table. False, or an empty table, counts them all for the owner on the site.
