@@ -36,3 +36,5 @@ To go back, set `GRADE_BY_OWNER_AT_THE_TIME = False` or empty the table.
   out of the averages. Their page shows their cases and "No permitted units on file". A number grades
   them as if they had that many units. To grade one from another source of units, add the count in
   `utils.get_units_by_group`. Everything else follows from it.
+- `MIN_CASES_TO_LOWER_GRADE`: how many evictions and code violations together it takes to lower a grade.
+  `1` (the default) grades every case. `2` grades a landlord with a single case as if they had none.
