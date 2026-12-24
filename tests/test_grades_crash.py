@@ -109,9 +109,9 @@ def test_normal_spread_still_grades(client):
     assert grades(client, "g1")["evictions_grade"] in {"D", "F"}
 
 
-def add_landlords_with_one_two_and_three_cases():
+def add_landlords_with_one_two_and_many_cases():
     for owner in (1, 2, 3):
-        add_rop(owner, 1)
+        add_rop(owner, 1 if owner == 1 else 50)
     add_eviction(1, 0)
     add_eviction(2, 0)
     add_violation(2, 0)
@@ -120,27 +120,29 @@ def add_landlords_with_one_two_and_three_cases():
     db.session.commit()
 
 
-def test_single_case_lowers_the_grade_by_default(client):
-    add_landlords_with_one_two_and_three_cases()
-    assert constants.MIN_CASES_TO_LOWER_GRADE == 1
-    assert grades(client, "g1")["grade"] != "A"
+def test_single_case_counts_in_full_by_default(client):
+    add_landlords_with_one_two_and_many_cases()
+    assert constants.SINGLE_CASE_WORST_GRADE is None
+    body = grades(client, "g1")
+    assert (body["evictions_grade"], body["grade"]) == ("F", "C-")
 
 
-def test_two_case_minimum(client, monkeypatch):
-    add_landlords_with_one_two_and_three_cases()
+@pytest.mark.parametrize("worst, overall", [("GRADE_C", "B-"), ("GRADE_A", "A")])
+def test_single_case_worst_grade(client, monkeypatch, worst, overall):
+    add_landlords_with_one_two_and_many_cases()
     averages = utils.get_city_average_stats()
     before = {gid: grades(client, gid)["grade"] for gid in ("g2", "g3")}
-    monkeypatch.setattr(constants, "MIN_CASES_TO_LOWER_GRADE", 2)
+    monkeypatch.setattr(constants, "SINGLE_CASE_WORST_GRADE", getattr(constants, worst))
     body = grades(client, "g1")
-    assert (body["grade"], body["evictions_grade"], body["evictions_count"]) == ("A", "A", 1)
+    assert (body["grade"], body["evictions_grade"], body["evictions_count"]) == (overall, worst[-1], 1)
     # One eviction and one code violation are two cases, so g2 is graded on both.
     assert {gid: grades(client, gid)["grade"] for gid in ("g2", "g3")} == before
     assert utils.get_city_average_stats() == averages
-    assert {row["group_id"]: row["grade"] for row in top(client)["landlords"]} == {"g1": "A", **before}
+    assert {row["group_id"]: row["grade"] for row in top(client)["landlords"]} == {"g1": overall, **before}
 
 
-def test_two_case_minimum_still_needs_units(client, monkeypatch):
-    monkeypatch.setattr(constants, "MIN_CASES_TO_LOWER_GRADE", 2)
+def test_single_case_still_needs_units(client, monkeypatch):
+    monkeypatch.setattr(constants, "SINGLE_CASE_WORST_GRADE", constants.GRADE_A)
     add_eviction(1, 0)
     db.session.commit()
     assert grades(client, "g1")["grade"] is None
