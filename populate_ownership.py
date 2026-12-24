@@ -5,7 +5,8 @@ Usage:
     python populate_ownership.py ownership-history.csv --apply    # replace the ownership table
 
     --same-owner possible-same-owner.csv    also join the renames a person confirmed there
-                                            ("same" in the decision column)
+                                            ("same" in the decision column), and stop treating
+                                            the ones marked "different" as possible renames
 
 Owner names are matched to landlord groups with the site's aliases when this runs, so run it
 again after an owner refresh. Until it has run once, the site counts everything for the current
@@ -66,15 +67,18 @@ def main():
 
 	history = ownership.read_history(args.history)
 	confirmed = ownership.read_confirmed_renames(args.same_owner) if args.same_owner else set()
+	rejected = ownership.read_rejected_renames(args.same_owner) if args.same_owner else set()
 	with app.app_context():
 		site_groups = dict(db.session.query(Property.parcel_id, Property.group_id))
 		aliases = db.session.query(Alias.name, Alias.group_id).all()
 		records = ownership.ownership_records(
-			history, site_groups, aliases, lambda row: (row.parcel_id, row.start) in confirmed)
+			history, site_groups, aliases, lambda row: (row.parcel_id, row.start) in confirmed,
+			lambda row: (row.parcel_id, row.start) in rejected)
 		lines, failures = summarize(records, site_groups)
 		print("\n".join(lines))
 		if args.same_owner:
 			print("Confirmed renames joined:            %d" % len(confirmed))
+			print("Renames ruled out:                   %d" % len(rejected))
 		for failure in failures:
 			print("Stopped: %s Nothing was changed." % failure)
 		if failures:

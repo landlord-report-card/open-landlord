@@ -173,6 +173,11 @@ def get_landlord_aliases(group_id):
     return ALIASES_SCHEMA.jsonify(aliases)
 
 
+def wants_older_cases():
+    """?older=1 asks for the cases from before the past year instead of the past year's."""
+    return request.args.get('older') == '1'
+
+
 @app.route('/api/properties/<id>/violations', methods=['GET'])
 @cross_origin()
 def get_property_violations(id):
@@ -180,65 +185,13 @@ def get_property_violations(id):
     if not property_obj:
         return jsonify([])
 
-    one_year_ago = date.today() - timedelta(days=365)
-
-    # Join CodeViolation → CodeCase, filter by parcel_id and apply_date
-    violations = db.session.query(
-        CodeViolation,
-        CodeCase.case_number,
-        CodeCase.case_id,
-        CodeCase.apply_date
-    ).join(
-        CodeCase, CodeCase.case_id == CodeViolation.code_case_id
-    ).filter(
-        CodeCase.parcel_id == property_obj.parcel_id,
-        CodeCase.apply_date >= one_year_ago
-    ).all()
-
-    results = []
-    for violation, case_number, case_id, apply_date in violations:
-        v = violation.__dict__.copy()
-        v.pop("_sa_instance_state", None)
-
-        v["case_number"] = case_number
-        v["case_id"] = case_id
-        v["issue_date"] = apply_date  # Use apply_date as issued date
-
-        results.append(v)
-
-    return jsonify(results)
+    return jsonify(utils.get_property_violations(property_obj, older=wants_older_cases()))
 
 
 @app.route('/api/landlords/<group_id>/code_violations', methods=['GET'])
 @cross_origin()
 def get_landlord_code_violations(group_id):
-    # Past-year violations from cases opened while this landlord owned the property, the same
-    # cases their grade counts.
-    violations, owner = utils.with_case_owner(db.session.query(
-        CodeViolation,
-        CodeCase.case_number,
-        CodeCase.case_id,
-        CodeCase.apply_date
-    ).join(
-        CodeCase, CodeCase.case_id == CodeViolation.code_case_id
-    ))
-    violations = violations.filter(
-        owner == group_id,
-        CodeCase.apply_date >= utils.one_year_ago()
-    ).all()
-
-    results = []
-    for violation, case_number, case_id, apply_date in violations:
-        v = violation.__dict__.copy()
-        v.pop("_sa_instance_state", None)
-
-        v["case_number"] = case_number
-        v["case_id"] = case_id
-        v["issue_date"] = apply_date
-
-        results.append(v)
-
-    return jsonify(results)
+    return jsonify(utils.get_landlord_violations(group_id, older=wants_older_cases()))
 
 
 @app.route('/api/landlords/<group_id>/evictions', methods=['GET'])
@@ -262,6 +215,7 @@ def get_landlord_grades(group_id):
     grades = utils.add_grade_and_color(landlord_stats, city_stats)
     grades.update(landlord)
     grades.update(utils.calculate_landlord_score(grades))
+    grades["has_ownership_history"] = utils.use_ownership_history()
     return jsonify(grades)
 
 
@@ -345,6 +299,7 @@ def get_property(id):
         property_obj["unsafe_unfit_case_number"] = None
         property_obj["unsafe_unfit_case_id"] = None
 
+    property_obj["has_ownership_history"] = utils.use_ownership_history()
     return jsonify(property_obj)
 
 
