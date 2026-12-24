@@ -21,9 +21,11 @@ What it does
   file. Otherwise it gets its own group, the sha256 of the cleaned name, as in
   populate_db.py, so IDs stay stable. Differently spelled names, co-owners and shared
   addresses never join; they go to review CSVs for a person to check.
-- A key found in more than one group is never guessed. A name spelled exactly like a
-  site alias stays with that alias; any other spelling gets a group of its own. Both
-  are listed in review-other.csv.
+- The site comes before the grouping file: when the site holds a key in one group, that
+  is the group, even if the file has another. The file only places names the site lacks.
+- A key the site holds in more than one group is never guessed. A name spelled exactly
+  like a site alias stays with that alias; any other spelling gets a group of its own.
+- All of these are listed in review-other.csv.
 - --groupings takes the corrected grouping file only. The original 2023 file chained
   unrelated owners together, so it is refused.
 - --splits takes group-splits.csv, the names a person separated. It is only a check:
@@ -42,7 +44,8 @@ What it does
 
 The write stops when the new file has fewer than 90% of the current parcels, more than
 2% of its rows lack an owner or parcel ID, a court case would stop linking (now or at
-the next eviction load), or separated names would rejoin, unless --force.
+the next eviction load), separated names would rejoin, or a name would newly be in two
+groups, unless --force.
 """
 import argparse
 import csv
@@ -288,6 +291,15 @@ def rejoined_splits(splits, aliases):
     return sorted((g, sorted(names[g])) for g, p in parts.items() if len(p) > 1)
 
 
+def keys_in_two_groups(aliases):
+    """Keys whose spellings are in more than one group."""
+    groups = defaultdict(set)
+    for name, group_id in aliases:
+        if group_id and name_key(name):
+            groups[name_key(name)].add(group_id)
+    return {key for key, found in groups.items() if len(found) > 1}
+
+
 def read_coordinates(nys_filename, geocode_filename):
     """parcel_id -> (lat, lon): NYS parcel centroids first, then the geocoded address file.
     Also parcel_id -> ZIP from the geocoded addresses."""
@@ -403,10 +415,21 @@ class Owners:
         self.new_aliases = {}   # name -> (group_id, why)
         self.review = []
 
+    def site_groups(self, key):
+        return {g for _, g in self.alias_by_key.get(key, [])}
+
     def groups_for(self, *keys):
-        """Every group a key is tied to: the site's aliases, and the grouping file."""
-        groups = {g for key in keys for _, g in self.alias_by_key.get(key, [])}
-        return groups | {self.groupings[key] for key in keys if key in self.groupings}
+        """The groups a name is tied to: more than one means nothing settles it.
+        The keys are spellings of one name, the city's own first. The first one the site
+        has decides; the grouping file counts only when the site has none of them."""
+        for key in keys:
+            if self.site_groups(key):
+                return self.site_groups(key)
+        return {self.groupings[key] for key in keys if key in self.groupings}
+
+    def every_group(self, *keys):
+        return {g for key in keys for g in self.site_groups(key)} | {
+            self.groupings[key] for key in keys if key in self.groupings}
 
     def shown_name(self, group_id, keys, default):
         names = sorted(n for key in keys for n, g in self.alias_by_key.get(key, []) if g == group_id)
@@ -433,26 +456,28 @@ class Owners:
         if raw in self.cache:
             return self.cache[raw]
         display = display_name(raw)
-        keys = list(dict.fromkeys(k for k in (name_key(display), name_key(raw)) if k))
+        keys = list(dict.fromkeys(k for k in (name_key(raw), name_key(display)) if k))
         exact = self.groups_of_name.get(display, set()) | self.groups_of_name.get(raw, set())
-        tied = self.groups_for(*keys)
+        tied, every = self.groups_for(*keys), self.every_group(*keys)
         default = display[:NAME_MAX].strip()
         if len(exact) == 1:
             group_id = next(iter(exact))
-            if len(tied) > 1:
+            if len(every) > 1:
                 self.flag("same key in several groups: kept with the alias spelled exactly like it",
                           display, keys, group_id)
             result = (group_id, self.shown_name(group_id, keys, default), "existing alias")
         elif len(tied) > 1:
             # Never pick one. Its own group, and not one of theirs even when the hash is the same.
             group_id = sha256(clean_name(display).encode("utf-8")).hexdigest()
-            if group_id in tied:
+            if group_id in every:
                 group_id = sha256(("separate:" + display).encode("utf-8")).hexdigest()
             self.flag("same key in several groups: given its own group", display, keys, group_id)
             self.add_alias(display, group_id, why)
             result = (group_id, default, "own group, key in several groups")
         elif tied:
             group_id = next(iter(tied))
+            if len(every) > 1:
+                self.flag("same key in several groups: kept with the site's group", display, keys, group_id)
             on_site = any(self.alias_by_key.get(k) for k in keys)
             result = (group_id, self.shown_name(group_id, keys, default),
                       "existing alias" if on_site else "grouping file")
@@ -745,6 +770,8 @@ def refresh(args):
                         and g not in landlord_groups)
 
     rejoined = rejoined_splits(splits, after_aliases)
+    in_two = keys_in_two_groups(after_aliases)
+    newly_in_two = sorted(in_two - keys_in_two_groups(alias_rows))
     # Names whose group on the site is not the one in the grouping file.
     file_differs = sorted({n for n, g in alias_rows if g and groupings.get(name_key(n), g) != g})
 
@@ -852,6 +879,7 @@ def refresh(args):
             len({name_of_case[c] for c in newly_linked}), len(moved_links)),
         "Eviction cases that would stop linking: %d now, %d at the next eviction load" % (
             len(stopped), len(lost_at_next_load)),
+        "Names in more than one group: %d (%d new)" % (len(in_two), len(newly_in_two)),
     ]
     if keep_rop:
         kept_for_rop = {p["parcel_id"] for p in kept if p["use"] not in RESIDENTIAL_USES and p["parcel_id"] in keep_rop}
@@ -887,6 +915,9 @@ def refresh(args):
         failures.append("%d eviction cases would link to a group with no landlord page." % len(no_page))
     for group_id, names in rejoined:
         failures.append("Separated names are in one group again (%s): %s" % (group_id, "; ".join(names)))
+    if newly_in_two:
+        failures.append("%d names would newly be in more than one group: %s" % (
+            len(newly_in_two), ", ".join(newly_in_two[:10])))
     for failure in failures:
         lines.append("Check failed: %s" % failure)
 
