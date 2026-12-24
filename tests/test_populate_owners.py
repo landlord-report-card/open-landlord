@@ -285,25 +285,48 @@ def test_key_in_two_groups_goes_to_review(setup):
         assert [group_of("4.4-4-4"), group_of("5.5-5-5")] == own  # stable on a rerun
 
 
-def test_site_and_file_disagree_is_not_guessed(setup, tmp_path):
+def test_site_wins_when_the_file_disagrees(setup, tmp_path):
     setup.groupings = grouping_file(tmp_path / "g.csv", [("Old Owner LLC", "g-file")])
     parcel_file(setup, {"2.2-2-2": "Old Owner, LLC"})
     with app_module.app.app_context():
         failures, review = run(setup)
-        assert group_of("2.2-2-2") not in ("g-old", "g-file")
-        assert any(r["name"] == "Old Owner, LLC" for r in review)
+        assert group_of("2.2-2-2") == "g-old"
+        assert not any("more than one group" in f for f in failures)
+        assert ["site's group" in r["type"] for r in review if r["name"] == "Old Owner, LLC"] == [True]
 
 
-def test_case_lost_at_next_load_fails(setup, tmp_path):
+def test_two_site_spellings_of_a_person(setup):
+    # "First Last" and "Last, First" are two landlords on the site: the city's own spelling decides.
+    parcel_file(setup, {"2.2-2-2": "ROE, ANN B.", "4.4-4-4": "ANN B. ROE"})
+    with app_module.app.app_context():
+        db.session.add_all([Alias(name="Ann B Roe", group_id="g-first"), Alias(name="Roe, Ann B", group_id="g-last")])
+        db.session.commit()
+        failures, _ = run(setup)
+        assert (group_of("2.2-2-2"), group_of("4.4-4-4")) == ("g-last", "g-first")
+        assert not any("more than one group" in f for f in failures)
+
+
+def test_name_newly_in_two_groups_fails(setup, monkeypatch):
+    parcel_file(setup, {"2.2-2-2": "OLD OWNER, LLC"})
+    monkeypatch.setattr(po.Owners, "groups_for", lambda self, *keys: {"a", "b"})  # force a separate group
+    with app_module.app.app_context():
+        failures = po.refresh(setup)
+        db.session.rollback()
+        assert any("newly be in more than one group" in f and "OLDOWNERLLC" in f for f in failures)
+
+
+def test_case_lost_at_next_load_fails(setup, monkeypatch):
     # "OLD OWNER LLC." links by key today. A second group with that key would drop it at the next load.
-    setup.groupings = grouping_file(tmp_path / "g.csv", [("Old Owner LLC", "g-file")])
     parcel_file(setup, {"2.2-2-2": "Old Owner, LLC"})
+    lost = "1 eviction cases would stop linking at the next eviction load"
     with app_module.app.app_context():
         db.session.add(Eviction(caseid="c9", case_date=datetime.now(), matched_name="OLD OWNER LLC.", group_id="g-old"))
         db.session.commit()
-        failures = po.refresh(setup)
+        assert not any(lost in f for f in po.refresh(setup))
         db.session.rollback()
-        assert any("1 eviction cases would stop linking at the next eviction load" in f for f in failures)
+        monkeypatch.setattr(po.Owners, "groups_for", lambda self, *keys: {"a", "b"})  # force a second group
+        assert any(lost in f for f in po.refresh(setup))
+        db.session.rollback()
 
 
 def test_keep_rop_parcels(setup):
