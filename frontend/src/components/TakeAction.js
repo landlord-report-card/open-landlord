@@ -37,8 +37,10 @@ export default function TakeAction () {
                             <p>For tenants facing eviction, the <strong>worst thing to do is to do nothing</strong>.&nbsp;</p>
                             <p>Pay attention to any court dates or deadlines. Talk to your landlord - can you work out a payment plan? Apply for assistance? Fix the lease violations?</p>
                             <p>Contact the <strong>Legal Aid Society of Northeastern New York</strong> at <strong>(833) 628-0087</strong> to see if you may be eligible for free civil legal services.&nbsp;</p>
-                            Tenants in New York State who have been impacted financially by COVID-19 are protected from eviction until January 15, 2022. You must fill out a copy of the
-                            <a href="https://nycourts.gov/eefpa/PDF/Residential_Eviction_Hardship_Declaration-English.pdf">Tenant's Declaration of Hardship During the COVID-19 Pandemic</a> in order to be protected.
+                            <p><strong>Your landlord cannot evict you without going to court.</strong> The landlord must first get a judgment of possession from a judge, and only a sheriff, marshal, or constable can carry out the eviction. It is illegal for a landlord to lock you out, remove your belongings, or shut off essential services such as heat or water to force you to leave.</p>
+                            <p><strong>Never ignore court papers.</strong> The case can go ahead without you if you do not respond.</p>
+                            <p>Under the Good Cause Eviction Law, most Albany landlords also need a specific reason, such as unpaid rent or a lease violation, to evict you or to refuse to renew your lease. Some homes are exempt. See the Attorney General's guide to <a target="_blank" rel="noreferrer" href="https://ag.ny.gov/publications/new-york-state-good-cause-eviction-law">Good Cause Eviction</a> to check whether you are covered.</p>
+                            Learn more in the New York State Attorney General's <a target="_blank" rel="noreferrer" href="https://ag.ny.gov/publications/residential-tenants-rights-guide">Residential Tenants' Rights Guide</a>.
                 </span>
                 </Accordion.Body>
               </Accordion.Item>

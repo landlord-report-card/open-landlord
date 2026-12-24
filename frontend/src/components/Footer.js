@@ -33,8 +33,9 @@ export default function Footer() {
       <MDBContainer className='disclaimer-box'>
         <MDBRow>
             <p><br/>
-                  All data is provided by the City of Albany, and any errors, omissions, and inaccuracies should be reported to the City of Albany. 
-                  The Albany Landlord Report card is not affliated with or endorsed by the City of Albany.
+                  Property, permit, and code case data come from the City of Albany. Eviction filings come from Albany City Court calendars.
+                  To report an error on this site, email <a className='text-dark' href='mailto:info@albanylandlord.com'>info@albanylandlord.com</a>.
+                  The Albany Landlord Report Card is not affiliated with or endorsed by the City of Albany or the court.
                   This data is provided for informational purposes, as a public resource for general information.
                   You should not rely on this information for any business, legal, or other decision. 
                   The Albany Landlord Report Card is not responsible for and disclaims responsibility for any losses or damages, directly or otherwise, which may result from the use of this data. 
