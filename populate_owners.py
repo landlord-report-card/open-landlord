@@ -5,7 +5,7 @@ Usage:
     python populate_owners.py --groupings ... --splits ... --apply    # check, then write
 
 By default this reads the newest data/tolemi-city-YYYY-MM-DD.csv, the city's Tolemi
-"Download List as Spreadsheet" export (Parcel ID, Address, Zip Code, Current Use,
+export saved by fetch_city_export.py (Parcel ID, Address, Zip Code, Current Use,
 Owner_1, OwnAddr_1, ...). --city names another file, which can also be the NYS parcel
 file from fetch_nys_parcels.py. Everything happens in one transaction: the dry run
 makes the changes, measures them, and rolls back.
@@ -860,8 +860,7 @@ def refresh(args):
             len(kept_for_rop), len(units), sum(units.values())))
     age = export_age(args.parcels)
     if age is not None and age > CITY_EXPORT_MAX_AGE:
-        lines.append("Note: the city export is %d days old. Download a fresh one from albany-ny.tolemi.com "
-                     "(Export > Download List as Spreadsheet)." % age)
+        lines.append("Note: the city export is %d days old. Run fetch_city_export.py for a fresh one." % age)
     if file_differs:
         lines.append("Note: %d site names are in a different group than in the grouping file, e.g. %s" % (
             len(file_differs), "; ".join(file_differs[:3])))
