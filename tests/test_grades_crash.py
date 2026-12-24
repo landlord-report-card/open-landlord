@@ -120,9 +120,9 @@ def add_landlords_with_one_two_and_many_cases():
     db.session.commit()
 
 
-def test_single_case_counts_in_full_by_default(client):
+def test_single_case_can_count_in_full(client, monkeypatch):
     add_landlords_with_one_two_and_many_cases()
-    assert constants.SINGLE_CASE_WORST_GRADE is None
+    monkeypatch.setattr(constants, "SINGLE_CASE_WORST_GRADE", None)
     body = grades(client, "g1")
     assert (body["evictions_grade"], body["grade"]) == ("F", "C-")
 
@@ -139,6 +139,18 @@ def test_single_case_worst_grade(client, monkeypatch, worst, overall):
     assert {gid: grades(client, gid)["grade"] for gid in ("g2", "g3")} == before
     assert utils.get_city_average_stats() == averages
     assert {row["group_id"]: row["grade"] for row in top(client)["landlords"]} == {"g1": overall, **before}
+
+
+def test_single_case_holds_at_b_minus(client):
+    add_landlords_with_one_two_and_many_cases()
+    assert grades(client, "g1")["grade"] == "B-"
+
+
+def test_single_case_keeps_a_better_grade():
+    stats = {"evictions_count": 1, "code_violations_count": 0, "evictions_per_unit": 0.1, "code_violations_per_unit": 0}
+    averages = {"mean_evictions_per_unit": 1.0, "std_dev_evictions": 1.0,
+                "mean_code_violations_per_unit": 1.0, "std_dev_code_violations": 1.0}
+    assert utils.add_grade_and_color(stats, averages)["evictions_grade"] == "B"
 
 
 def test_single_case_still_needs_units(client, monkeypatch):

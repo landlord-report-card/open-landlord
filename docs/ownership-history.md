@@ -37,4 +37,4 @@ To go back, set `GRADE_BY_OWNER_AT_THE_TIME = False` or empty the table.
   them as if they had that many units. To grade one from another source of units, add the count in
   `utils.get_units_by_group`. Everything else follows from it.
 - `SINGLE_CASE_WORST_GRADE`: what a landlord's only eviction or code violation of the year can do.
-  `None` (the default) counts it in full, `GRADE_C` gives them a B- overall, and `GRADE_A` ignores it.
+  `GRADE_C` (the rule) holds them at a B- overall, `GRADE_A` ignores the case, and `None` counts it in full.
