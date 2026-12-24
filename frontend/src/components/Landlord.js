@@ -27,7 +27,6 @@ const XLARGE_LANDLORD = {"maxSize": null, "sizeDetail": "Very Large (More than 1
 
 
 function getLandlordSizeInfo(size, feature) {
-    if (size === null) return "No Registered Rental Properties on File"
     if (size > LARGE_LANDLORD["maxSize"]) return XLARGE_LANDLORD[feature];
     if (size > MEDIUM_LANDLORD["maxSize"]) return LARGE_LANDLORD[feature];
     if (size > SMALL_LANDLORD["maxSize"]) return MEDIUM_LANDLORD[feature];
@@ -40,6 +39,13 @@ function getLandlordSizeClassName(size) {
 
 function getLandlordSize(size) {
     return getLandlordSizeInfo(size, "sizeDetail")
+}
+
+
+// Landlords with no permitted units on file have no grade.
+function getNoGradeReason(landlord) {
+    if (landlord.unit_count_unclear_properties > 0) return "Unit count unclear in city records";
+    return "No permitted units on file";
 }
 
 
@@ -89,21 +95,9 @@ function UnsafeUnfitWarning(props) {
         )
 }
 
-function hideGrade(props) {
-    if (
-        props.landlord.unit_count === null && 
-        props.landlord.code_violations_count == 0 && 
-        props.landlord.evictions_count == 0
-    ) {
-        return true
-    }
-    return false
-}
-
-
 function GradeTitleRow(props) {
-    if (hideGrade(props)) {
-        return (<span className="landlord-name font-handwritten">N/A</span>)
+    if (!props.landlord.grade) {
+        return (<span className="landlord-name font-handwritten">{getNoGradeReason(props.landlord)}</span>)
     }
     return (
         <span className={getColorClassName(props.landlord.grade) + " font-handwritten grade"}>
@@ -151,8 +145,10 @@ function LandlordDetailColumn(props) {
           <span className="landlord-attribute">Address: </span>
           <span className="font-handwritten">{props.landlord.address}</span><br/>
           <span className="landlord-attribute">Landlord Size: </span> 
-          <span className={getLandlordSizeClassName(props.landlord.unit_count) + " font-handwritten"}>{getLandlordSize(props.landlord.unit_count)}</span><br/>
-          {props.landlord.unit_count != 0 &&
+          {props.landlord.unit_count === null
+            ? <span className="font-handwritten">{getNoGradeReason(props.landlord)}</span>
+            : <span className={getLandlordSizeClassName(props.landlord.unit_count) + " font-handwritten"}>{getLandlordSize(props.landlord.unit_count)}</span>}<br/>
+          {props.landlord.unit_count > 0 &&
             <><span className="landlord-attribute">Total Rental Unit Count: </span>
             <span className="font-handwritten">{props.landlord.unit_count}{props.landlord.unit_count_at_least && " or more"}
             {props.landlord.unit_count_sold > 0 && " (" + props.landlord.unit_count_sold + " at properties sold in the past year)"}</span><br/></>
@@ -167,11 +163,19 @@ function GradeDetailWidget(props) {
     return (
         <Accordion>
           <Accordion.Item eventKey="0">
-            <Accordion.Header>{props.heading}<span className={getColorClassName(props.individual_grade) + " font-handwritten grade-value"}>{props.individual_grade}</span></Accordion.Header>
+            <Accordion.Header>{props.heading}
+              {props.individual_grade
+                ? <span className={getColorClassName(props.individual_grade) + " font-handwritten grade-value"}>{props.individual_grade}</span>
+                : <span className="font-handwritten grade-value">{props.total}</span>}
+            </Accordion.Header>
             <Accordion.Body>
               <p className="mb-0">{props.heading_total}: {props.total} </p>
-              <p className="mb-0">{props.heading} Per Unit: {Math.round(props.per_unit * 100) / 100} </p>
-              <p className="mb-0">City Average Per Unit: {Math.round(props.city_average * 1000) / 1000} </p>
+              {props.per_unit !== null
+                ? <>
+                    <p className="mb-0">{props.heading} Per Unit: {Math.round(props.per_unit * 100) / 100} </p>
+                    <p className="mb-0">City Average Per Unit: {Math.round(props.city_average * 1000) / 1000} </p>
+                  </>
+                : <p className="mb-0">Not graded, because we have no unit count to compare it with. </p>}
             </Accordion.Body>
           </Accordion.Item>
         </Accordion>
@@ -179,9 +183,6 @@ function GradeDetailWidget(props) {
 }
 
 function GradeDetailColumn(props) {
-    if (hideGrade(props)) {
-        return null
-    }
     return (
         <Col sm={5} className="landlord-grades">
             <GradeDetailWidget heading="Code Violations" heading_total="Code Violations (Past Year)" individual_grade={props.landlord.code_violations_grade}

@@ -10,6 +10,7 @@ import usaddress
 import re
 import constants
 import math
+import ownership
 import rental_units
 import utils
 import statistics
@@ -49,7 +50,12 @@ def get_enriched_landlord(landlord_id):
     return landlord
 
 def add_grade_and_color(landlord_stats, average_stats):
+    """Add each component's grade. They are None for a landlord with no unit count to divide by."""
     for component in constants.GRADE_COMPONENTS:
+        if landlord_stats[f"{component}_per_unit"] is None:
+            for field in ("color", "grade", "grade_value"):
+                landlord_stats[f"{component}_{field}"] = None
+            continue
         grade_and_color = get_stats_grade_and_color(landlord_stats[f"{component}_per_unit"],
                                                     average_stats[f"mean_{component}_per_unit"], 
                                                     average_stats[f"std_dev_{component}"])
@@ -126,6 +132,9 @@ def get_letter_grade_and_color(value):
     return {"grade": "{}{}".format(letter, modifier), "color":constants.GRADE_COLORS[letter]}
 
 def calculate_landlord_score(stats):
+    if any(stats["{}_grade_value".format(component)] is None for component in constants.GRADE_COMPONENTS):
+        return {"grade": None, "color": None}
+
     total_score = 0
     has_failing_grade = False
     for component in constants.GRADE_COMPONENTS:
@@ -300,8 +309,13 @@ def unit_counts(units_by_group):
 
 
 def units_for_rate(unit_count):
-    """What to divide cases by. See UNITS_WHEN_NONE_PERMITTED for landlords with no permitted units."""
+    """What to divide cases by, or None for a landlord who isn't graded (see UNITS_WHEN_NONE_PERMITTED)."""
     return max(unit_count, 1) if unit_count else constants.UNITS_WHEN_NONE_PERMITTED
+
+
+def per_unit(count, unit_count):
+    denominator = units_for_rate(unit_count)
+    return None if denominator is None else count / denominator
 
 
 def evictions_query():
@@ -362,8 +376,6 @@ def get_landlord_stats(group_id, units_by_group=None):
     total_evictions = get_evictions_for_group(group_id)
     total_code_violations = get_code_violations_for_group(group_id)
 
-    denominator = units_for_rate(group["units"])
-
     return {
         "unit_count": shown_units(group["units"]),
         "unit_count_sold": shown_units(group["units_sold"]),
@@ -371,45 +383,44 @@ def get_landlord_stats(group_id, units_by_group=None):
         "unit_count_unclear_properties": group["unclear_properties"],
         "evictions_count": total_evictions,
         "code_violations_count": total_code_violations,
-        "evictions_per_unit":  total_evictions / denominator,
-        "code_violations_per_unit":  total_code_violations / denominator
+        "evictions_per_unit": per_unit(total_evictions, group["units"]),
+        "code_violations_per_unit": per_unit(total_code_violations, group["units"]),
     }
 
 def get_city_average_stats(units_by_group=None):
     """The citywide averages and spread that landlords are graded against.
 
-    The averages count every case, but only units with a permit. Whether landlords with no
-    permitted units belong in the averages and the spread is still to be decided, together with
-    UNITS_WHEN_NONE_PERMITTED. This is the only place that would change.
+    Both cover the landlords who get a grade: those on the site with permitted units. An average is
+    all their cases over all their units, and the spread is across the ones with at least one case.
     """
-    total_eviction_count = Eviction.query.filter(Eviction.case_date >= one_year_ago()).count()
-    total_code_violation_count = CodeCase.query.filter(CodeCase.apply_date >= one_year_ago()).filter(CodeCase.case_type == constants.CODE_VIOLATIONS_TYPE).count()
     if units_by_group is None:
         units_by_group = get_units_by_group()
-    landlords_with_counts = unit_counts(units_by_group)
-    total_unit_count = units_by_group.city_total
-
-    evictions_by_group = get_all_evictions_by_group_id()
-
-    eviction_counts_per_unit = []
-    for group_id, eviction_count in evictions_by_group:
-        eviction_counts_per_unit.append(eviction_count / units_for_rate(landlords_with_counts.get(group_id)))
-    stddev_eviction_counts = safe_stdev(eviction_counts_per_unit)
-
-    code_violations_by_group = get_all_code_violations_by_group_id()
-
-    code_violations_per_unit = []
-    for group_id, code_violation_count in code_violations_by_group:
-        code_violations_per_unit.append(code_violation_count / units_for_rate(landlords_with_counts.get(group_id)))
-
-    stddev_code_violation_counts = safe_stdev(code_violations_per_unit)
+    evictions = dict(get_all_evictions_by_group_id())
+    violations = dict(get_all_code_violations_by_group_id())
+    if constants.UNITS_WHEN_NONE_PERMITTED is None:
+        units = {group_id: count for group_id, count in unit_counts(units_by_group).items() if is_on_site(group_id)}
+        evictions = {group_id: count for group_id, count in evictions.items() if group_id in units}
+        violations = {group_id: count for group_id, count in violations.items() if group_id in units}
+        total_units = sum(units.values())
+        total_evictions, total_violations = sum(evictions.values()), sum(violations.values())
+    else:
+        # Everyone is graded, so every case in the city counts, but only units with a permit.
+        units, total_units = unit_counts(units_by_group), units_by_group.city_total
+        total_evictions = Eviction.query.filter(Eviction.case_date >= one_year_ago()).count()
+        total_violations = CodeCase.query.filter(
+            CodeCase.apply_date >= one_year_ago(), CodeCase.case_type == constants.CODE_VIOLATIONS_TYPE).count()
 
     return {
-        "mean_evictions_per_unit": total_eviction_count / total_unit_count if total_unit_count else 0.0,
-        "mean_code_violations_per_unit": total_code_violation_count / total_unit_count if total_unit_count else 0.0,
-        "std_dev_evictions": stddev_eviction_counts,
-        "std_dev_code_violations": stddev_code_violation_counts,
+        "mean_evictions_per_unit": total_evictions / total_units if total_units else 0.0,
+        "mean_code_violations_per_unit": total_violations / total_units if total_units else 0.0,
+        "std_dev_evictions": safe_stdev([per_unit(n, units.get(g)) for g, n in evictions.items()]),
+        "std_dev_code_violations": safe_stdev([per_unit(n, units.get(g)) for g, n in violations.items()]),
     }
+
+
+def is_on_site(owner_key):
+    """False for owners without a landlord page: "unlisted:" keys, and None for parcels not on the site."""
+    return owner_key is not None and not owner_key.startswith(ownership.UNLISTED_PREFIX)
 
 
 def replace_ordinals(text):
@@ -491,16 +502,16 @@ def get_all_landlords_with_grades():
         unit_count = units.get(group_id)
         eviction_count = evictions.get(group_id, 0)
         violation_count = violations.get(group_id, 0)
-        denominator = units_for_rate(unit_count)
 
         stats = {
-            "evictions_per_unit": eviction_count / denominator,
-            "code_violations_per_unit": violation_count / denominator,
+            "evictions_per_unit": per_unit(eviction_count, unit_count),
+            "code_violations_per_unit": per_unit(violation_count, unit_count),
         }
         add_grade_and_color(stats, city_stats)
         row.update({
             "property_count": property_counts.get(group_id, 0),
             "unit_count": shown_units(unit_count),
+            "unit_count_unclear": unit_count is None and units_by_group.get(group_id, NO_UNITS)["unclear_properties"] > 0,
             "code_violations_count": violation_count,
             "eviction_count": eviction_count,
             "tenant_complaints_count": None,

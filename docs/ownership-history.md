@@ -32,5 +32,7 @@ To go back, set `GRADE_BY_OWNER_AT_THE_TIME = False` or empty the table.
 - `GRADE_BY_OWNER_AT_THE_TIME`: turns all of this on or off.
 - `UNITS_BY_SHARE_OF_YEAR`: count a property owned for part of the year in full (the default), or as
   that share of its units.
-- `UNITS_WHEN_NONE_PERMITTED`: how landlords with no permitted units are graded. Still to be decided.
-  The city average is worked out in one place, `utils.get_city_average_stats`, for the same decision.
+- `UNITS_WHEN_NONE_PERMITTED`: `None` gives landlords with no permitted units no grade, and leaves them
+  out of the averages. Their page shows their cases and "No permitted units on file". A number grades
+  them as if they had that many units. To grade one from another source of units, add the count in
+  `utils.get_units_by_group`. Everything else follows from it.

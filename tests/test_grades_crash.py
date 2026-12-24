@@ -65,13 +65,13 @@ def grades(client, gid="g1"):
 
 def test_empty_database(client):
     body = grades(client)
-    assert body["evictions_grade"] == "A"
-    assert body["code_violations_grade"] == "A"
+    assert (body["grade"], body["evictions_grade"], body["evictions_per_unit"]) == (None, None, None)
     stats = client.get("/api/stats", base_url="https://localhost")
     assert stats.status_code == 200
 
 
 def test_only_one_owner_has_evictions(client):
+    add_rop(1, 1)
     add_eviction(1, 1)
     add_violation(1, 1)
     db.session.commit()
@@ -83,6 +83,7 @@ def test_only_one_owner_has_evictions(client):
 def test_all_owners_have_the_same_rate(client):
     # Two owners with one eviction each: the spread is zero.
     for owner in (1, 2):
+        add_rop(owner, 1)
         add_eviction(owner, 1)
         add_violation(owner, 1)
     db.session.commit()
@@ -93,7 +94,7 @@ def test_all_owners_have_the_same_rate(client):
 def test_registered_units_but_no_cases(client):
     add_rop(1, 4)
     db.session.commit()
-    grades(client, "g1")
+    assert grades(client, "g1")["grade"] == "A"
 
 
 def test_normal_spread_still_grades(client):

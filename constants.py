@@ -49,9 +49,11 @@ ADD_PERMITS_FOR_OTHER_UNITS = True
 # are one building filed twice.
 SAME_BUILDING_MIN_UNITS = 20
 
-# Landlords with no permitted units are graded as if they had this many units. How to grade
-# them is still to be decided, so this keeps the site's behavior in one place.
-UNITS_WHEN_NONE_PERMITTED = 1
+# Landlords with no permitted units on file get no grade, and stay out of the averages and spread
+# that others are graded against (David, December 24, 2026). Some do have rental units, such as the
+# Housing Authority. Once utils.get_units_by_group finds a count for them, from any source, they are
+# graded like everyone else. A number here instead of None grades them as if they had that many units.
+UNITS_WHEN_NONE_PERMITTED = None
 
 # Count code cases and rental units for whoever owned the property at the time, from the
 # ownership table. False, or an empty table, counts them all for the owner on the site.
