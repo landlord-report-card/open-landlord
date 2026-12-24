@@ -7,6 +7,7 @@ import Container from 'react-bootstrap/Container';
 import Row from 'react-bootstrap/Row';
 import { Accordion } from "react-bootstrap";
 import Alert from 'react-bootstrap/Alert';
+import CodeViolations from './CodeViolations';
 import { MapWidget } from './Maps';
 
 
@@ -101,45 +102,10 @@ function PropertyInfo(props) {
     )
   }
 
-function PropertyViolationsTable({ violations }) {
-  if (!violations.length) return null;
-
-  return (
-    <div className="mt-3"> {/* adds space above the table */}
-        <table className="table table-sm table-bordered table-hover">
-        <thead className="table-light">
-          <tr>
-            <th>Case</th>
-            <th>Code</th>
-            <th>Description</th>
-            <th>Status</th>
-            <th>Issued</th>
-          </tr>
-        </thead>
-        <tbody>
-          {violations.map(v => (
-            <tr key={v.code_violation_id}>
-              <td>
-                <a target="_blank" rel="noreferrer" href={`https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/code/${v.case_id}`}>{v.case_number}</a>
-              </td>
-              <td>{v.code_number}</td>
-              <td>{v.code_description}</td>
-              <td className={v.status === "Open" ? "text-danger" : ""}>{v.status}</td>
-              <td>{v.issue_date && new Date(v.issue_date).toLocaleDateString()}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-
 export default function Property () {
     let { id } = useParams();
 
     const [property, setProperty] = React.useState(null)
-    const [violations, setViolations] = React.useState([])
 
     React.useEffect(() => {
       axios.get("/api/properties/" + id).then((response) => {
@@ -149,15 +115,6 @@ export default function Property () {
         axios.get("/api/landlords/" + response.data.group_id).then((response2) => {
           propertyResponse["owner"] = response2.data;
           setProperty(propertyResponse);
-        });
-
-        axios.get("/api/properties/" + id + "/violations").then((v) => {
-          // Filter out "* Initial Notice *" and "** Final Notice **"
-          const filtered = v.data.filter(violation =>
-            violation.code_number !== "* Initial Notice *" &&
-            violation.code_number !== "** Final Notice **"
-          );
-          setViolations(filtered);
         });
       });
     }, [id]);
@@ -188,22 +145,17 @@ return (
             </Card>
           </Col>
 
-          {/* Map + Code Violations on the right */}
+          {/* Map on the right */}
           <Col sm>
             <MapWidget properties={[property]} />
-            
-            {violations.length > 0 && (
-              <div className="mt-3">
-                <Card>
-                  <Card.Body>
-                    <span className="property-label">Code Violations (Past Year)</span>
-                    <PropertyViolationsTable violations={violations} />
-                  </Card.Body>
-                </Card>
-              </div>
-            )}
           </Col>
         </Row>
+        <CodeViolations
+          url={`/api/properties/${id}/violations`}
+          hasHistory={property.has_ownership_history}
+          note={"Every case at this address. \u201cPrevious owner\u201d means the case was opened before the current owner took over."}
+          olderNote="Cases since 2017, when our ownership records start."
+        />
       </Container>
     </>
   );
