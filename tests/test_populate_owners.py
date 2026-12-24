@@ -4,9 +4,11 @@
 """
 import argparse
 import csv
+import io
 import os
 import sys
-from datetime import datetime, timedelta
+from contextlib import redirect_stdout
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -16,7 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as app_module  # noqa: E402
 import populate_owners as po  # noqa: E402
-from models import db, Alias, Eviction, Landlord, Property, DataLoad  # noqa: E402
+from link_eviction_groups import plan_links  # noqa: E402
+from models import db, Alias, CodeCase, Eviction, Landlord, Property, DataLoad  # noqa: E402
 
 
 def test_display_name_flips_people_only():
@@ -75,7 +78,7 @@ def setup(tmp_path):
             Property(id=8, parcel_id="1.1-1-1", address="1 GONE ST, Albany, NY, 12208", group_id="g-old"),
             Property(id=9, parcel_id="2.2-2-2", address="2 MAIN ST, Albany, NY, 12208", group_id="g-old"),
             Property(id=10, parcel_id="3.3-3-3", address="3 LOT ST, Albany, NY, 12208", group_id="g-old"),
-            Eviction(caseid="c1", case_date=recent, matched_name="Old Owner LLC"),
+            Eviction(caseid="c1", case_date=recent, matched_name="Old Owner LLC", group_id="g-old"),
             Eviction(caseid="c2", case_date=recent, matched_name="New Buyer LLC"),
             Eviction(caseid="c3", case_date=recent, matched_name="Lin, Li"),
         ])
@@ -96,9 +99,9 @@ def setup(tmp_path):
             w.writerow({"PRINT_KEY": "74.11-2-6", "PRIMARY_OWNER": "Giglio, Giacomo",
                         "LATITUDE": "42.1", "LONGITUDE": "-73.1"})
             w.writerow({"PRINT_KEY": "9.9-9-9", "PRIMARY_OWNER": "Lin, Li", "LATITUDE": "42.2", "LONGITUDE": "-73.2"})
-        args = argparse.Namespace(parcels=str(parcels), groupings="", geocoding="", coords=str(former),
+        args = argparse.Namespace(parcels=str(parcels), groupings="", splits="", geocoding="", apply=True, coords=str(former),
                                   former_owners=str(former), unlinked="", report_dir=str(tmp_path / "report"),
-                                  all_uses=False, keep_rop_parcels=False, strict_groupings=False, force=True)
+                                  all_uses=False, keep_rop_parcels=False, force=True)
         yield args
         db.session.remove()
         db.drop_all()
@@ -140,18 +143,23 @@ def test_refresh_keeps_ids_and_links(setup):
         # Same person as an existing alias in another order is not added again.
         assert Alias.query.filter_by(name="Giglio, Giacomo").count() == 0
 
-        linked = db.session.query(Eviction).join(Alias, Alias.name == Eviction.matched_name).count()
-        assert linked == 3
+        # The refresh leaves eviction.group_id alone; the link script then links all three.
+        assert Eviction.query.filter(Eviction.group_id.isnot(None)).count() == 1
+        updates, stats = plan_links(po.eviction_cases(), db.session.query(Alias.name, Alias.group_id).all())
+        assert stats["linked"] == 3 and stats["moved"] == 0
+        assert set(updates.values()) == {new_alias.group_id, li.group_id}
         assert DataLoad.query.filter_by(dataset="owners").one().row_count == 2
 
 
 def test_dry_run_changes_nothing(setup):
+    setup.apply = False
     with app_module.app.app_context():
         po.refresh(setup)
         db.session.rollback()
         assert Property.query.count() == 4
         assert Alias.query.count() == 2
         assert Landlord.query.count() == 2
+        assert DataLoad.query.count() == 0
 
 
 def test_second_run_changes_nothing(setup):
@@ -165,3 +173,171 @@ def test_second_run_changes_nothing(setup):
         summary = open(os.path.join(setup.report_dir, "impact-summary.txt")).read()
         assert "0 of them with changed values, 0 added, 0 removed" in summary
         assert "Parcels whose owner group changed: 0" in summary
+
+
+##########################################
+# Names stay separate unless there is a solid tie
+##########################################
+
+def write_rows(path, fields, rows):
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(fields)
+        w.writerows(rows)
+    return str(path)
+
+
+GROUPING_FIELDS = ["name", "group_count", "property_count", "group_id", "property_address", "parcel_id"]
+SPLIT_FIELDS = ["old_group_id", "new_group_id", "name", "key", "landlord_name"]
+
+
+def grouping_file(path, rows):
+    return write_rows(path, GROUPING_FIELDS, [[name, 1, 1, group, "", ""] for name, group in rows])
+
+
+def parcel_file(setup, owners):
+    """Replace the city file: {parcel_id: owner}."""
+    write_rows(setup.parcels, FIELDS, [
+        list(tolemi_row(parcel_id, "%d MAIN ST" % (n + 1), "2 Family Res", owner).values())
+        for n, (parcel_id, owner) in enumerate(owners.items())])
+
+
+def run(setup):
+    """Refresh, commit, and return (failures, review rows)."""
+    failures = po.refresh(setup)
+    db.session.commit()
+    with open(os.path.join(setup.report_dir, "review-other.csv")) as f:
+        return failures, list(csv.DictReader(f))
+
+
+def group_of(parcel_id):
+    return Property.query.filter_by(parcel_id=parcel_id).one().group_id
+
+
+def test_grouping_file_refused(tmp_path):
+    original = grouping_file(tmp_path / po.ORIGINAL_GROUPINGS, [("A LLC", "g1")])
+    with pytest.raises(ValueError, match="original 2023"):
+        po.read_groupings(original)
+    two = grouping_file(tmp_path / "two.csv", [("A LLC", "g1"), ("A, L.L.C.", "g2")])
+    with pytest.raises(ValueError, match="more than one group"):
+        po.read_groupings(two)
+    good = grouping_file(tmp_path / "good.csv", [("A LLC", "g1"), ("A, L.L.C.", "g1"), ("B LLC", "g1")])
+    assert po.read_groupings(good) == {"ALLC": "g1", "BLLC": "g1"}
+    assert po.read_groupings("") == {}
+
+
+def test_new_name_joins_only_by_key(setup, tmp_path):
+    setup.groupings = grouping_file(tmp_path / "g.csv", [("Elm Homes LLC", "g-elm"), ("Elm Homes Two LLC", "g-elm")])
+    parcel_file(setup, {"2.2-2-2": "OLD OWNER, LLC", "4.4-4-4": "ELM HOMES, LLC", "5.5-5-5": "Elm Homes Inc",
+                        "6.6-6-6": "Old Owner Holdings LLC"})
+    with app_module.app.app_context():
+        run(setup)
+        assert group_of("2.2-2-2") == "g-old"   # same key as a site alias
+        assert group_of("4.4-4-4") == "g-elm"   # same key as a name in the grouping file
+        others = {group_of("5.5-5-5"), group_of("6.6-6-6")}
+        assert len(others) == 2 and not others & {"g-old", "g-elm", "g-giglio"}
+
+
+def test_split_group_stays_split(setup, tmp_path):
+    # Ann Roe and Bob Poe shared a 2023 group; a person separated them into g-ann and g-bob.
+    setup.groupings = grouping_file(tmp_path / "g.csv", [("Ann Roe", "g-ann"), ("Bob Poe", "g-bob"), ("Poe, Bob", "g-bob")])
+    setup.splits = write_rows(tmp_path / "group-splits.csv", SPLIT_FIELDS, [
+        ["g-2023", "g-ann", "Ann Roe", "ANNROE", "Ann Roe"], ["g-2023", "g-bob", "Bob Poe", "BOBPOE", "Bob Poe"]])
+    parcel_file(setup, {"2.2-2-2": "ANN ROE", "4.4-4-4": "BOB POE", "5.5-5-5": "Ann Roe"})
+    with app_module.app.app_context():
+        db.session.add_all([Alias(name="Ann Roe", group_id="g-ann"), Landlord(name="Ann Roe", group_id="g-ann")])
+        db.session.commit()
+        for _ in range(2):
+            failures, _ = run(setup)
+            assert not any("Separated names" in f for f in failures)
+            assert group_of("2.2-2-2") == group_of("5.5-5-5") == "g-ann"
+            assert group_of("4.4-4-4") == "g-bob"
+
+
+def test_rejoined_split_fails(setup, tmp_path):
+    # The database still has both names in the 2023 group, as if the split was never applied.
+    setup.splits = write_rows(tmp_path / "group-splits.csv", SPLIT_FIELDS, [
+        ["g-2023", "g-ann", "Ann Roe", "ANNROE", "Ann Roe"], ["g-2023", "g-bob", "Bob Poe", "BOBPOE", "Bob Poe"]])
+    with app_module.app.app_context():
+        db.session.add_all([Alias(name="Ann Roe", group_id="g-2023"), Alias(name="BOB POE", group_id="g-2023")])
+        db.session.commit()
+        failures = po.refresh(setup)
+        db.session.rollback()
+        assert any("Separated names" in f and "Ann Roe" in f for f in failures)
+
+
+def test_key_in_two_groups_goes_to_review(setup):
+    parcel_file(setup, {"2.2-2-2": "Twin LLC", "4.4-4-4": "TWIN, LLC", "5.5-5-5": "TWIN LLC"})
+    with app_module.app.app_context():
+        db.session.add_all([Alias(name="Twin LLC", group_id=po.sha256(b"twinllc").hexdigest()),
+                            Alias(name="Twin, L.L.C", group_id="g-twin2")])
+        db.session.commit()
+        first = po.sha256(b"twinllc").hexdigest()
+        _, review = run(setup)
+        assert group_of("2.2-2-2") == first      # spelled exactly like that alias
+        own = [group_of("4.4-4-4"), group_of("5.5-5-5")]
+        assert not set(own) & {first, "g-twin2"}  # not picked, even where the name's hash is the first group
+        assert Landlord.query.filter(Landlord.group_id.in_(own)).count() == len(set(own))
+        kinds = {r["name"]: r["type"] for r in review}
+        assert "own group" in kinds["TWIN, LLC"] and "own group" in kinds["TWIN LLC"]
+        assert "exactly" in kinds["Twin LLC"]
+        run(setup)
+        assert [group_of("4.4-4-4"), group_of("5.5-5-5")] == own  # stable on a rerun
+
+
+def test_site_and_file_disagree_is_not_guessed(setup, tmp_path):
+    setup.groupings = grouping_file(tmp_path / "g.csv", [("Old Owner LLC", "g-file")])
+    parcel_file(setup, {"2.2-2-2": "Old Owner, LLC"})
+    with app_module.app.app_context():
+        failures, review = run(setup)
+        assert group_of("2.2-2-2") not in ("g-old", "g-file")
+        assert any(r["name"] == "Old Owner, LLC" for r in review)
+
+
+def test_case_lost_at_next_load_fails(setup, tmp_path):
+    # "OLD OWNER LLC." links by key today. A second group with that key would drop it at the next load.
+    setup.groupings = grouping_file(tmp_path / "g.csv", [("Old Owner LLC", "g-file")])
+    parcel_file(setup, {"2.2-2-2": "Old Owner, LLC"})
+    with app_module.app.app_context():
+        db.session.add(Eviction(caseid="c9", case_date=datetime.now(), matched_name="OLD OWNER LLC.", group_id="g-old"))
+        db.session.commit()
+        failures = po.refresh(setup)
+        db.session.rollback()
+        assert any("1 eviction cases would stop linking at the next eviction load" in f for f in failures)
+
+
+def test_keep_rop_parcels(setup):
+    write_rows(setup.parcels, FIELDS, [
+        list(tolemi_row("2.2-2-2", "2 MAIN ST", "Office bldg.", "Old Owner LLC").values()),
+        list(tolemi_row("3.3-3-3", "3 LOT ST", "Office bldg.", "Old Owner LLC").values()),
+        list(tolemi_row("4.4-4-4", "4 LOT ST", "Office bldg.", "Old Owner LLC").values())])
+    setup.keep_rop_parcels = True
+    with app_module.app.app_context():
+        for n, (parcel, days) in enumerate([("2.2-2-2", 30), ("3.3-3-3", 1500)]):
+            db.session.add(CodeCase(case_id=str(n), parcel_id=parcel, case_type="ROP", case_status="Closed",
+                                    final_date=datetime.now() - timedelta(days=days), issue_rops=True,
+                                    number_of_units_to_receive_rops=12))
+        db.session.commit()
+        run(setup)
+        assert {p.parcel_id for p in Property.query.all()} == {"2.2-2-2", "3.3-3-3"}
+        summary = open(os.path.join(setup.report_dir, "impact-summary.txt")).read()
+        assert "kept for an ROP case: 2 (1 with a current permit, 12 permitted units)" in summary
+
+
+def test_newest_city_export(tmp_path):
+    for name in ("tolemi-city-2026-12-08.csv", "tolemi-city-2027-01-02.csv", "tolemi-city-old.csv"):
+        (tmp_path / name).write_text("")
+    newest = po.newest_city_export(str(tmp_path / "tolemi-city-*.csv"))
+    assert os.path.basename(newest) == "tolemi-city-2027-01-02.csv"
+    assert po.export_age(newest, date(2027, 1, 5)) == 3
+    assert po.newest_city_export(str(tmp_path / "none-*.csv")) is None
+
+
+def test_missing_file_stops(monkeypatch, tmp_path):
+    parcels = tmp_path / "p.csv"
+    parcels.write_text("")
+    monkeypatch.setattr(sys, "argv", ["populate_owners.py", "--city", str(parcels), "--groupings", "nope.csv"])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert po.main() == 1
+    assert "nope.csv not found" in out.getvalue()

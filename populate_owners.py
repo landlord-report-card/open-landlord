@@ -1,46 +1,58 @@
 """Refresh owners, properties and aliases from the city's Tolemi property export.
 
 Usage:
-    python populate_owners.py --parcels data/tolemi-city-2026-12-08.csv            # dry run: report only
-    python populate_owners.py --parcels data/tolemi-city-2026-12-08.csv --apply    # check, then write
+    python populate_owners.py --groupings owner-groups-corrected.csv --splits group-splits.csv
+    python populate_owners.py --groupings ... --splits ... --apply    # check, then write
 
---parcels takes either the city's Tolemi "Download List as Spreadsheet" export
-(Parcel ID, Address, Zip Code, Current Use, Owner_1, OwnAddr_1, ...) or the NYS
-parcel file from fetch_nys_parcels.py. Everything happens in one transaction: the
-dry run makes the changes, measures them, and rolls back.
+By default this reads the newest data/tolemi-city-YYYY-MM-DD.csv, the city's Tolemi
+"Download List as Spreadsheet" export (Parcel ID, Address, Zip Code, Current Use,
+Owner_1, OwnAddr_1, ...). --city names another file, which can also be the NYS parcel
+file from fetch_nys_parcels.py. Everything happens in one transaction: the dry run
+makes the changes, measures them, and rolls back.
 
 What it does
 - Keeps residential parcels only (RESIDENTIAL_USES); vacant land, parking, offices,
   government, religious and other non-residential parcels are left out.
   --keep-rop-parcels also keeps any parcel that has had an ROP case (off by default).
 - Each parcel's first owner is the owner. "Last, First" names become "First Last".
-- Owners are matched by key: capitals, letters and digits only. An owner whose key
-  matches an existing alias joins that alias's landlord group, under the site's
-  spelling. Otherwise the group comes from the 2023 groupings file by key, otherwise
-  it is the sha256 of the cleaned name, as in populate_db.py, so IDs stay stable.
+- Names are kept separate unless there is a solid tie. A new owner name joins an
+  existing landlord group only when its key (capitals, letters and digits only) equals
+  the key of a name already in that group: a site alias, or a name in the --groupings
+  file. Otherwise it gets its own group, the sha256 of the cleaned name, as in
+  populate_db.py, so IDs stay stable. Differently spelled names, co-owners and shared
+  addresses never join; they go to review CSVs for a person to check.
+- A key found in more than one group is never guessed. A name spelled exactly like a
+  site alias stays with that alias; any other spelling gets a group of its own. Both
+  are listed in review-other.csv.
+- --groupings takes the corrected grouping file only. The original 2023 file chained
+  unrelated owners together, so it is refused.
+- --splits takes group-splits.csv, the names a person separated. It is only a check:
+  the run fails if two separated names would end up in one group.
 - Existing aliases and landlords are never changed or deleted, so court cases keep
   linking to the landlord that filed them, even after a sale.
 - --former-owners adds the owner names from an older roll (the NYS file) as extra
   aliases, without moving any parcels, so former owners' court cases can link.
-- A court spelling (eviction matched_name) that links to no alias but has the same
-  key as an owner name is added as an alias of that owner, so the case links now.
-- Different spellings (other than punctuation and case), co-owners and reversed
-  names are never merged; they go to review CSVs for a person to check.
+- A court spelling (eviction matched_name) that is no alias but has the same key as an
+  owner name is added as an alias of that owner.
+- The site links cases by eviction.group_id, which this script does not write. It
+  reports what link_eviction_groups.py would change: run that after --apply.
 - One property row per kept parcel. A parcel already on the site keeps its property
   id, so /api/properties/<id> links keep working. Other parcels are removed
   (listed in removed-parcels.csv).
 
-The write stops when the new file has fewer than 90% of the current parcels or more
-than 2% of its rows lack an owner or parcel ID, unless --force.
+The write stops when the new file has fewer than 90% of the current parcels, more than
+2% of its rows lack an owner or parcel ID, a court case would stop linking (now or at
+the next eviction load), or separated names would rejoin, unless --force.
 """
 import argparse
 import csv
+import glob
 import io
 import os
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from urllib.parse import urlparse
@@ -49,14 +61,18 @@ import usaddress
 from sqlalchemy import Integer, MetaData, Table, bindparam, delete, func, insert, select, text, update
 
 import constants
-import utils
 from app import app
-from models import db, Alias, CodeCase, DataLoad, Eviction
+from link_eviction_groups import has_group_column, in_past_year, plan_links
+from models import db, CodeCase, DataLoad, Eviction, sync_data_load_id_sequence
+from populate_evictions import GroupLookup, name_key
 
 MIN_SHARE_OF_EXISTING = 0.90
 MAX_MISSING_SHARE = 0.02
 NAME_MAX = 80
-SINCE_2023 = datetime(2023, 1, 1)
+SINCE_2023 = date(2023, 1, 1)
+CITY_EXPORTS = "data/tolemi-city-*.csv"
+CITY_EXPORT_MAX_AGE = 7  # days before the report suggests a fresh download
+ORIGINAL_GROUPINGS = "albany_owner_groups_with_properties_2023_03_23.csv"
 
 # Current Use values kept: homes, apartments, and small mixed-use buildings that can hold apartments.
 RESIDENTIAL_USES = {
@@ -110,11 +126,6 @@ PROP_CLASS_GROUP = {
 ##########################################
 # Names
 ##########################################
-
-def name_key(name):
-    """Same key the eviction sheet uses: capitals, letters and numbers only."""
-    return re.sub(r"[^0-9A-Za-z]", "", name or "").upper()
-
 
 def words(name):
     return re.findall(r"[A-Z0-9]+", (name or "").upper())
@@ -222,26 +233,66 @@ def normalize(row, kind):
     }
 
 
-def read_groupings(filename, strict=False):
-    """key -> group_id from the 2023 groupings file (first one wins when a key repeats).
-    strict=True leaves out groups that hold differently spelled names (more than one key),
-    so a new owner never joins other names without a person confirming it."""
-    by_key, keys_in_group = {}, defaultdict(set)
-    if filename and os.path.exists(filename):
-        with open(filename, "r", encoding="utf-8-sig", newline="") as file:
-            for row in csv.DictReader(file):
-                by_key.setdefault(name_key(row["name"]), row["group_id"])
-                keys_in_group[row["group_id"]].add(name_key(row["name"]))
-    if strict:
-        by_key = {k: g for k, g in by_key.items() if len(keys_in_group[g]) == 1}
-    return by_key
+def newest_city_export(pattern=CITY_EXPORTS):
+    """The export with the latest date in its file name, or None."""
+    dated = [(m.group(1), f) for f in glob.glob(pattern)
+             for m in [re.search(r"(\d{4}-\d{2}-\d{2})\.csv$", f)] if m]
+    return max(dated)[1] if dated else None
+
+
+def export_age(filename, today=None):
+    """Days since the date in an export's file name, or None when it has no date."""
+    match = re.search(r"(\d{4}-\d{2}-\d{2})\.csv$", filename)
+    if not match:
+        return None
+    return ((today or date.today()) - datetime.strptime(match.group(1), "%Y-%m-%d").date()).days
+
+
+def read_groupings(filename):
+    """key -> group_id from the corrected grouping file. Raises ValueError for the original
+    2023 file, and for a file that puts one key in several groups."""
+    if not filename:
+        return {}
+    if os.path.basename(filename).lower() == ORIGINAL_GROUPINGS:
+        raise ValueError("%s is the original 2023 grouping file, which joins unrelated owners. "
+                         "Use the corrected file." % filename)
+    groups_of_key = defaultdict(set)
+    with open(filename, "r", encoding="utf-8-sig", newline="") as file:
+        for row in csv.DictReader(file):
+            key = name_key(row["name"])
+            if key and row["group_id"]:
+                groups_of_key[key].add(row["group_id"])
+    repeated = sorted(k for k, groups in groups_of_key.items() if len(groups) > 1)
+    if repeated:
+        raise ValueError("%d names are in more than one group in %s: %s" % (
+            len(repeated), filename, ", ".join(repeated[:10])))
+    return {key: groups.pop() for key, groups in groups_of_key.items()}
+
+
+def read_splits(filename):
+    """key -> new_group_id for every name in group-splits.csv."""
+    if not filename:
+        return {}
+    with open(filename, "r", encoding="utf-8-sig", newline="") as file:
+        return {name_key(row["name"]): row["new_group_id"] for row in csv.DictReader(file) if name_key(row["name"])}
+
+
+def rejoined_splits(splits, aliases):
+    """Groups that hold names a person separated: [(group_id, [names])]."""
+    parts, names = defaultdict(set), defaultdict(set)
+    for name, group_id in aliases:
+        part = splits.get(name_key(name))
+        if part and group_id:
+            parts[group_id].add(part)
+            names[group_id].add(name)
+    return sorted((g, sorted(names[g])) for g, p in parts.items() if len(p) > 1)
 
 
 def read_coordinates(nys_filename, geocode_filename):
     """parcel_id -> (lat, lon): NYS parcel centroids first, then the geocoded address file.
     Also parcel_id -> ZIP from the geocoded addresses."""
     coords, zips = {}, {}
-    if geocode_filename and os.path.exists(geocode_filename):
+    if geocode_filename:
         with open(geocode_filename, "r", encoding="utf-8-sig", newline="") as file:
             for row in csv.DictReader(file):
                 zip_match = re.search(r"\b(\d{5})\s*$", row.get("address") or "")
@@ -250,7 +301,7 @@ def read_coordinates(nys_filename, geocode_filename):
                 lat, lon = as_float(row.get("latitude")), as_float(row.get("longitude"))
                 if lat is not None and lon is not None:
                     coords[row["parcel_id"]] = (lat, lon)
-    if nys_filename and os.path.exists(nys_filename):
+    if nys_filename:
         with open(nys_filename, "r", encoding="utf-8-sig", newline="") as file:
             for row in csv.DictReader(file):
                 lat, lon = as_float(row.get("LATITUDE")), as_float(row.get("LONGITUDE"))
@@ -261,7 +312,7 @@ def read_coordinates(nys_filename, geocode_filename):
 
 def read_former_owners(filename):
     """Owner names from an older roll (NYS file)."""
-    if not filename or not os.path.exists(filename):
+    if not filename:
         return []
     rows, kind = read_rows(filename)
     names = (normalize(r, kind)["owner"] for r in rows)
@@ -295,35 +346,40 @@ def reflect(name):
     return Table(name, MetaData(), autoload_with=db.engine)
 
 
-def eviction_links():
-    """{eviction id: (group_id, case_date)} for every case that links to an alias."""
-    rows = db.session.query(Eviction.id, Alias.group_id, Eviction.case_date) \
-        .join(Alias, Alias.name == Eviction.matched_name)
-    return {r[0]: (r[1], as_datetime(r[2])) for r in rows}
+def eviction_cases():
+    """(id, matched_name, group_id, case_date) for every case, as link_eviction_groups.py reads them."""
+    return [tuple(r) for r in db.session.execute(
+        select(Eviction.id, Eviction.matched_name, Eviction.group_id, Eviction.case_date))]
 
 
-def all_grades(count_unlinked):
-    """Overall letter grade for every landlord, using the site's own grade functions.
-    count_unlinked=True uses the old city mean (every case in the city, linked or not)."""
-    city = utils.get_city_average_stats(count_unlinked=count_unlinked)
-    units = utils.get_all_landlords_with_unit_count()
-    evictions = dict(utils.get_all_evictions_by_group_id())
-    violations = dict(utils.get_all_code_violations_by_group_id())
-    grades = {}
-    for (group_id,) in db.session.execute(text("SELECT DISTINCT group_id FROM landlord")):
-        denominator = units.get(group_id) or 1
-        stats = {
-            "evictions_per_unit": evictions.get(group_id, 0) / denominator,
-            "code_violations_per_unit": violations.get(group_id, 0) / denominator,
-        }
-        stats = utils.add_grade_and_color(stats, city)
-        grades[group_id] = utils.calculate_landlord_score(stats)["grade"]
-    return grades
+def groups_at_next_load(cases, aliases):
+    """{case id: group_id} as the daily eviction load would link the cases from scratch.
+    Unlike link_eviction_groups.py it keeps no old links, so a key that starts to fit
+    several groups would drop its cases."""
+    lookup = GroupLookup(aliases)
+    found = ((case_id, lookup.resolve(name)[1]) for case_id, name, _, _ in cases)
+    return {case_id: group_id for case_id, group_id in found if group_id}
 
 
 def rop_parcels():
     rows = db.session.query(CodeCase.parcel_id).filter(CodeCase.case_type == constants.ROP_TYPE).distinct()
     return {p for (p,) in rows if p}
+
+
+def permitted_units(parcel_ids):
+    """{parcel_id: units} with a current permit, for the given parcels, by the site's own rules."""
+    try:
+        import rental_units  # the newer unit rules, once they are on main
+    except ImportError:
+        two_years_ago = date.today() - timedelta(days=730)  # as utils.landlords_with_unit_count_query
+        rows = db.session.query(CodeCase.parcel_id, func.sum(CodeCase.number_of_units_to_receive_rops)) \
+            .filter(CodeCase.final_date >= two_years_ago, CodeCase.case_type == constants.ROP_TYPE,
+                    CodeCase.case_status == "Closed", CodeCase.number_of_units_to_receive_rops > 0) \
+            .group_by(CodeCase.parcel_id)
+        return {p: int(n) for p, n in rows if p in parcel_ids}
+    cases = db.session.query(CodeCase).filter(CodeCase.case_type == constants.ROP_TYPE).all()
+    counted = rental_units.units_by_parcel([c for c in cases if c.parcel_id in parcel_ids])
+    return {p: u.units for p, u in counted.items() if u.units}
 
 
 ##########################################
@@ -333,37 +389,42 @@ def rop_parcels():
 class Owners:
     """Resolves owner names to landlord groups without ever changing an existing alias."""
 
-    def __init__(self, alias_rows, landlord_rows, parcels_per_group, groupings):
+    def __init__(self, alias_rows, landlord_rows, groupings):
         self.alias_by_key = defaultdict(list)
+        self.groups_of_name = defaultdict(set)
         for name, group_id in alias_rows:
-            self.alias_by_key[name_key(name)].append((name, group_id))
+            if group_id:
+                self.alias_by_key[name_key(name)].append((name, group_id))
+                self.groups_of_name[name].add(group_id)
         self.alias_names = {n for n, _ in alias_rows}
         self.landlord_name = {g: n for n, g in landlord_rows}
-        self.parcels_per_group = parcels_per_group
         self.groupings = groupings
         self.cache = {}
         self.new_aliases = {}   # name -> (group_id, why)
         self.review = []
 
-    def existing_group(self, key, label):
-        matches = self.alias_by_key.get(key)
-        if not matches:
-            return None
-        groups = sorted({g for _, g in matches}, key=lambda g: (-self.parcels_per_group.get(g, 0), g or ""))
-        if len(groups) > 1:
-            self.review.append({"type": "key matches several landlord groups", "name": label,
-                                "detail": "; ".join("%s -> %s" % (n, g) for n, g in matches),
-                                "chosen_group": groups[0]})
-        group_id = groups[0]
-        names = sorted(n for n, g in matches if g == group_id)
-        shown = self.landlord_name.get(group_id) if self.landlord_name.get(group_id) in names else names[0]
-        return group_id, shown
+    def groups_for(self, *keys):
+        """Every group a key is tied to: the site's aliases, and the grouping file."""
+        groups = {g for key in keys for _, g in self.alias_by_key.get(key, [])}
+        return groups | {self.groupings[key] for key in keys if key in self.groupings}
+
+    def shown_name(self, group_id, keys, default):
+        names = sorted(n for key in keys for n, g in self.alias_by_key.get(key, []) if g == group_id)
+        if not names:
+            return default
+        return self.landlord_name.get(group_id) if self.landlord_name.get(group_id) in names else names[0]
+
+    def flag(self, kind, label, keys, chosen):
+        sites = ["%s -> %s" % (n, g) for key in keys for n, g in self.alias_by_key.get(key, [])]
+        files = ["grouping file -> %s" % self.groupings[key] for key in keys if key in self.groupings]
+        self.review.append({"type": kind, "name": label, "detail": "; ".join(sites + files), "chosen_group": chosen})
 
     def add_alias(self, name, group_id, why):
         name = name[:NAME_MAX].strip()
         if not name or name in self.alias_names:
             return
         self.alias_names.add(name)
+        self.groups_of_name[name].add(group_id)
         self.new_aliases[name] = (group_id, why)
         self.alias_by_key[name_key(name)].append((name, group_id))
 
@@ -372,16 +433,34 @@ class Owners:
         if raw in self.cache:
             return self.cache[raw]
         display = display_name(raw)
-        result = None
-        for key in (name_key(display), name_key(raw)):
-            found = self.existing_group(key, display)
-            if found:
-                result = (found[0], found[1], "existing alias")
-                break
-        if result is None:
-            grouped = self.groupings.get(name_key(display)) or self.groupings.get(name_key(raw))
-            group_id = grouped or sha256(clean_name(display).encode("utf-8")).hexdigest()
-            result = (group_id, display[:NAME_MAX].strip(), "2023 groupings" if grouped else "new")
+        keys = list(dict.fromkeys(k for k in (name_key(display), name_key(raw)) if k))
+        exact = self.groups_of_name.get(display, set()) | self.groups_of_name.get(raw, set())
+        tied = self.groups_for(*keys)
+        default = display[:NAME_MAX].strip()
+        if len(exact) == 1:
+            group_id = next(iter(exact))
+            if len(tied) > 1:
+                self.flag("same key in several groups: kept with the alias spelled exactly like it",
+                          display, keys, group_id)
+            result = (group_id, self.shown_name(group_id, keys, default), "existing alias")
+        elif len(tied) > 1:
+            # Never pick one. Its own group, and not one of theirs even when the hash is the same.
+            group_id = sha256(clean_name(display).encode("utf-8")).hexdigest()
+            if group_id in tied:
+                group_id = sha256(("separate:" + display).encode("utf-8")).hexdigest()
+            self.flag("same key in several groups: given its own group", display, keys, group_id)
+            self.add_alias(display, group_id, why)
+            result = (group_id, default, "own group, key in several groups")
+        elif tied:
+            group_id = next(iter(tied))
+            on_site = any(self.alias_by_key.get(k) for k in keys)
+            result = (group_id, self.shown_name(group_id, keys, default),
+                      "existing alias" if on_site else "grouping file")
+            if not on_site:
+                self.add_alias(display, group_id, why)
+        else:
+            group_id = sha256(clean_name(display).encode("utf-8")).hexdigest()
+            result = (group_id, default, "new")
             self.add_alias(display, group_id, why)
         self.cache[raw] = result
         return result
@@ -413,10 +492,9 @@ def with_ids(table, rows):
     return out
 
 
-def as_datetime(value):
-    if value is None or isinstance(value, datetime):
-        return value
-    return datetime(value.year, value.month, value.day)
+def as_day(value):
+    """Production stores case_date as a DATE, SQLite as a datetime."""
+    return value.date() if isinstance(value, datetime) else value
 
 
 def write_csv(path, rows, fields):
@@ -426,15 +504,10 @@ def write_csv(path, rows, fields):
         writer.writerows(rows)
 
 
-def letter_counts(grades):
-    counts = Counter((g or "?")[:1] for g in grades.values())
-    return ", ".join("%s %d" % (k, counts.get(k, 0)) for k in "ABCDF")
-
-
 def refresh(args):
     raw_rows, kind = read_rows(args.parcels)
     parcels = [normalize(r, kind) for r in raw_rows]
-    groupings = read_groupings(args.groupings, strict=args.strict_groupings)
+    groupings, splits = read_groupings(args.groupings), read_splits(args.splits)
     coords, geocoded_zips = read_coordinates(args.coords, args.geocoding)
     former = read_former_owners(args.former_owners)
     os.makedirs(args.report_dir, exist_ok=True)
@@ -445,7 +518,6 @@ def refresh(args):
     int_house_number = house_col is not None and isinstance(house_col.type, Integer)
 
     session = db.session
-    DataLoad.__table__.create(db.engine, checkfirst=True)
 
     # Before
     existing_props = session.execute(select(prop_t.c.id, prop_t.c.parcel_id, prop_t.c.group_id)
@@ -464,8 +536,8 @@ def refresh(args):
         name_of_group.setdefault(g, n)
     for n, g in landlord_rows:
         name_of_group[g] = n
-    before_links = eviction_links()
-    before_grades = {"old": all_grades(True), "new": all_grades(False)}
+    court_cases = eviction_cases()
+    before_next_load = groups_at_next_load(court_cases, alias_rows)
     before_group_of_parcel, id_of_parcel = {}, {}
     for pid, parcel_id, group_id in existing_props:
         if parcel_id not in id_of_parcel:
@@ -499,7 +571,7 @@ def refresh(args):
         kept.append(p)
 
     # Owners
-    owners = Owners(alias_rows, landlord_rows, before_parcels_per_group, groupings)
+    owners = Owners(alias_rows, landlord_rows, groupings)
     assignments = []
     for p in kept:
         group_id, shown, how = owners.resolve(p["owner"])
@@ -511,8 +583,7 @@ def refresh(args):
         display = display_name(raw)
         if name_key(display) in owners.alias_by_key or name_key(raw) in owners.alias_by_key:
             continue
-        group_id = groupings.get(name_key(display)) or sha256(clean_name(display).encode("utf-8")).hexdigest()
-        owners.add_alias(display, group_id, "former owner")
+        owners.resolve(raw, why="former owner")
 
     # Court spellings: a matched_name with no alias, same key as a known name or a raw owner spelling
     raw_spellings = defaultdict(set)
@@ -527,12 +598,11 @@ def refresh(args):
         key = name_key(matched_name)
         target = None
         if key in owners.alias_by_key:
-            groups = {g for _, g in owners.alias_by_key[key]}
+            groups = owners.groups_for(key)
             if len(groups) == 1:
                 target = groups.pop()
             else:
-                owners.review.append({"type": "court spelling matches several groups", "name": matched_name,
-                                      "detail": "; ".join(sorted(groups)), "chosen_group": ""})
+                owners.flag("court spelling matches several groups: not linked", matched_name, [key], "")
         elif key in raw_spellings:
             target = owners.resolve(sorted(raw_spellings[key])[0], why="former owner")[0]
         if target and len(matched_name) <= NAME_MAX:
@@ -588,7 +658,8 @@ def refresh(args):
         address = ", ".join(x for x in (p["street"], "Albany", "NY", zip_code) if x)
         lat, lon = p["lat"], p["lon"]
         if lat is None or lon is None:
-            lat, lon = coords.get(parcel_id, (None, None))
+            old = current_row.get(id_of_parcel.get(parcel_id), {})
+            lat, lon = coords.get(parcel_id) or (old.get("latitude"), old.get("longitude"))
         if lat is None:
             no_coords += 1
         number = p["house_number"] or None
@@ -638,30 +709,49 @@ def refresh(args):
     removed_ids = [r["property_id"] for r in removed] + duplicate_ids
     if removed_ids:
         session.execute(delete(prop_t).where(prop_t.c.id.in_(removed_ids)))
-    session.add(DataLoad(dataset="owners", loaded_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                         row_count=len(assignments), source=os.path.basename(args.parcels)[-250:]))
+    if args.apply:
+        DataLoad.__table__.create(session.connection(), checkfirst=True)
+        sync_data_load_id_sequence(session)
+        session.add(DataLoad(dataset="owners", loaded_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                             row_count=len(assignments), source=os.path.basename(args.parcels)[-250:]))
     session.flush()
 
     # After
-    after_links = eviction_links()
-    after_grades = {"old": all_grades(True), "new": all_grades(False)}
     after_parcels_per_group = Counter(g for _, g, _ in assignments)
-    one_year_ago = datetime.now() - timedelta(days=365)
+    after_aliases = [tuple(r) for r in session.execute(select(alias_t.c.name, alias_t.c.group_id))]
+    landlord_groups_after = {g for (g,) in session.execute(select(landlord_t.c.group_id))}
 
-    def count(links, since):
-        return sum(1 for _, d in links.values() if d is not None and d >= since)
+    # Court cases. The site shows a case on a landlord's page through eviction.group_id.
+    day_of = {case_id: as_day(day) for case_id, _, _, day in court_cases}
+    name_of_case = {case_id: name for case_id, name, _, _ in court_cases}
+    before_links = {case_id: g for case_id, _, g, _ in court_cases if g}
+    stopped = [c for c, g in before_links.items() if g in landlord_groups and g not in landlord_groups_after]
+    relinks, _ = plan_links(court_cases, after_aliases)
+    after_links = dict(before_links)
+    after_links.update(relinks)
+    newly_linked = [c for c in relinks if c not in before_links]
+    moved_links = [c for c in relinks if c in before_links]
+    no_page = [c for c in newly_linked if after_links[c] not in landlord_groups_after]
+    after_next_load = groups_at_next_load(court_cases, after_aliases)
+    lost_at_next_load = [c for c in before_next_load if c not in after_next_load]
 
-    stopped = set(before_links) - set(after_links)
-    gained = set(after_links) - set(before_links)
-    regrouped = [i for i in set(before_links) & set(after_links) if before_links[i][0] != after_links[i][0]]
+    def count(links, since=None):
+        if since is None:
+            return sum(1 for c in links if in_past_year(day_of[c]))
+        return sum(1 for c in links if day_of[c] is not None and day_of[c] >= since)
+
     lost_all = sorted(g for g in before_parcels_per_group if g not in after_parcels_per_group)
     new_groups = sorted(g for g in after_parcels_per_group if g not in before_parcels_per_group
                         and g not in landlord_groups)
 
+    rejoined = rejoined_splits(splits, after_aliases)
+    # Names whose group on the site is not the one in the grouping file.
+    file_differs = sorted({n for n, g in alias_rows if g and groupings.get(name_key(n), g) != g})
+
     unlinked_report = []
     if args.unlinked and os.path.exists(args.unlinked):
         before_names = {n for n, _ in alias_rows}
-        after_names = {n for (n,) in session.execute(select(alias_t.c.name))}
+        after_names = {n for n, _ in after_aliases}
         before_keys, after_keys = {name_key(n) for n in before_names}, {name_key(n) for n in after_names}
         with open(args.unlinked, encoding="utf-8-sig") as file:
             for row in csv.DictReader(file):
@@ -674,22 +764,6 @@ def refresh(args):
                     "exact": row["Confirmed owner"] in after_names,
                     "by_key": row["Match key"] in after_keys,
                 })
-
-    def score(letter):
-        if not letter:
-            return None
-        base = "FDCBA".index(letter[0])
-        return base + (0.33 if letter.endswith("+") else -0.33 if letter.endswith("-") else 0)
-
-    grade_rows = []
-    for group_id, b in before_grades["old"].items():
-        a = after_grades["old"].get(group_id)
-        if b != a:
-            grade_rows.append({"group_id": group_id, "owner": name_of_group.get(group_id), "before": b, "after": a,
-                               "change": round(score(a) - score(b), 2),
-                               "parcels_before": before_parcels_per_group.get(group_id, 0),
-                               "parcels_after": after_parcels_per_group.get(group_id, 0)})
-    movers = sorted(grade_rows, key=lambda r: -abs(r["change"]))
 
     likely_same = [dict(r) for r in changed_parcels
                    if person_words(r["old_owner"]) & person_words(r["new_owner"])
@@ -725,8 +799,10 @@ def refresh(args):
                for g in lost_all], ["group_id", "owner", "parcels_before"])
     write_csv(os.path.join(rd, "removed-parcels.csv"), removed,
               ["parcel_id", "property_id", "group_id", "owner", "reason"])
-    write_csv(os.path.join(rd, "grade-changes.csv"), movers,
-              ["group_id", "owner", "before", "after", "change", "parcels_before", "parcels_after"])
+    write_csv(os.path.join(rd, "eviction-relinks.csv"),
+              [{"owner": name_of_case[c], "old_group": before_links.get(c), "new_group": g,
+                "case_date": day_of[c]} for c, g in sorted(relinks.items())],
+              ["owner", "old_group", "new_group", "case_date"])
     write_csv(os.path.join(rd, "review-near-duplicates.csv"), review_dupes, ["kind", "key", "groups", "names"])
     write_csv(os.path.join(rd, "review-other.csv"), owners.review, ["type", "name", "detail", "chosen_group"])
     if unlinked_report:
@@ -734,7 +810,7 @@ def refresh(args):
                   ["key", "owner", "cases_since_2023", "cases_past_year", "exact_before", "by_key_before",
                    "exact", "by_key"])
 
-    gained_by_group = Counter(after_links[i][0] for i in gained)
+    gained_by_group = Counter(after_links[c] for c in newly_linked)
     alias_group_name = {}
     for n, (g, _) in owners.new_aliases.items():
         alias_group_name.setdefault(g, n)
@@ -743,6 +819,8 @@ def refresh(args):
 
     lines = [
         "Source file:                %s (%s format)" % (args.parcels, kind),
+        "Grouping file:              %s" % (args.groupings or "none: only site aliases can tie a name to a group"),
+        "Splits checked:             %s" % ("%d names in %s" % (len(splits), args.splits) if splits else "none"),
         "Rows in file:               %d" % total_rows,
     ] + ["  %-36s %d" % (k + ":", v) for k, v in sorted(stats.items())] + [
         "Most common uses left out:  " + ", ".join("%s %d" % kv for kv in left_out_uses.most_common(8)),
@@ -765,13 +843,28 @@ def refresh(args):
             len(alias_inserts), ", ".join("%s %d" % kv for kv in sorted(why.items()))),
         "Court spellings added as aliases: %d (%d cases)" % (len(court_added),
                                                              sum(c["cases"] for c in court_added)),
-        "Eviction cases linked, past year:  %d -> %d" % (count(before_links, one_year_ago),
-                                                          count(after_links, one_year_ago)),
-        "Eviction cases linked, since 2023: %d -> %d" % (count(before_links, SINCE_2023),
-                                                          count(after_links, SINCE_2023)),
-        "Eviction cases linked, all:        %d -> %d (newly linked %d, stopped linking %d, moved group %d)" % (
-            len(before_links), len(after_links), len(gained), len(stopped), len(regrouped)),
+        "Eviction cases linked by group, now (the refresh does not change these):",
+        "    all %d, since 2023 %d, past year %d" % (
+            len(before_links), count(before_links, SINCE_2023), count(before_links)),
+        "Eviction cases linked after link_eviction_groups.py --apply:",
+        "    all %d, since 2023 %d, past year %d (%d new links from %d court owners, %d moved to another group)" % (
+            len(after_links), count(after_links, SINCE_2023), count(after_links), len(newly_linked),
+            len({name_of_case[c] for c in newly_linked}), len(moved_links)),
+        "Eviction cases that would stop linking: %d now, %d at the next eviction load" % (
+            len(stopped), len(lost_at_next_load)),
     ]
+    if keep_rop:
+        kept_for_rop = {p["parcel_id"] for p in kept if p["use"] not in RESIDENTIAL_USES and p["parcel_id"] in keep_rop}
+        units = permitted_units(kept_for_rop)
+        lines.append("Non-residential parcels kept for an ROP case: %d (%d with a current permit, %d permitted units)" % (
+            len(kept_for_rop), len(units), sum(units.values())))
+    age = export_age(args.parcels)
+    if age is not None and age > CITY_EXPORT_MAX_AGE:
+        lines.append("Note: the city export is %d days old. Download a fresh one from albany-ny.tolemi.com "
+                     "(Export > Download List as Spreadsheet)." % age)
+    if file_differs:
+        lines.append("Note: %d site names are in a different group than in the grouping file, e.g. %s" % (
+            len(file_differs), "; ".join(file_differs[:3])))
     if unlinked_report:
         def tally(flag):
             rows = [r for r in unlinked_report if r[flag]]
@@ -786,28 +879,17 @@ def refresh(args):
     if top_gain:
         lines.append("Most newly linked cases:")
         lines += ["    %4d  %s" % (n, name) for name, n in top_gain]
-    lines += [
-        "Grade distribution of existing landlords, city mean counting every case (as today):",
-        "    before: %s" % letter_counts(before_grades["old"]),
-        "    after:  %s" % letter_counts({g: after_grades["old"].get(g) for g in before_grades["old"]}),
-        "Grade distribution of existing landlords, city mean counting only cases that link:",
-        "    before: %s" % letter_counts(before_grades["new"]),
-        "    after:  %s" % letter_counts({g: after_grades["new"].get(g) for g in before_grades["new"]}),
-        "New landlords' grades (linked-only mean): %s" % letter_counts(
-            {g: v for g, v in after_grades["new"].items() if g not in before_grades["new"]}),
-        "Overall grades changed by the refresh (city mean as today): %d of %d" % (
-            len(grade_rows), len(before_grades["old"])),
-    ]
-    if movers:
-        lines.append("Biggest grade movers:")
-        lines += ["    %-3s -> %-3s %s (%d -> %d parcels)" % (
-            r["before"], r["after"], r["owner"], r["parcels_before"], r["parcels_after"]) for r in movers[:15]]
     lines.append("Review files: %d near-duplicate sets, %d other items" % (len(review_dupes), len(owners.review)))
-    for failure in failures:
-        lines.append("Check failed: %s" % failure)
     if stopped:
         failures.append("%d eviction cases would stop linking." % len(stopped))
-        lines.append("Check failed: %d eviction cases would stop linking." % len(stopped))
+    if lost_at_next_load:
+        failures.append("%d eviction cases would stop linking at the next eviction load." % len(lost_at_next_load))
+    if no_page:
+        failures.append("%d eviction cases would link to a group with no landlord page." % len(no_page))
+    for group_id, names in rejoined:
+        failures.append("Separated names are in one group again (%s): %s" % (group_id, "; ".join(names)))
+    for failure in failures:
+        lines.append("Check failed: %s" % failure)
 
     report = "\n".join(lines)
     with open(os.path.join(rd, "impact-summary.txt"), "w", encoding="utf-8") as file:
@@ -818,27 +900,36 @@ def refresh(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Refresh landlords, properties and aliases from a parcel owner file")
-    parser.add_argument("--parcels", required=True, help="City Tolemi export, or NYS file from fetch_nys_parcels.py")
+    parser.add_argument("--city", "--parcels", dest="parcels", default=None,
+                        help="City Tolemi export, or NYS file (default: the newest %s)" % CITY_EXPORTS)
     parser.add_argument("--former-owners", default="data/nys_parcels_albany_city_2025.csv",
                         help="Older roll whose owner names are added as aliases only ('' to skip)")
     parser.add_argument("--coords", default="data/nys_parcels_albany_city_2025.csv",
                         help="NYS file with parcel centroids")
     parser.add_argument("--geocoding", default="data/albany_properties_lat_lon.csv",
                         help="Fallback coordinates by parcel_id")
-    parser.add_argument("--groupings", default="data/albany_owner_groups_with_properties_2023_03_23.csv")
+    parser.add_argument("--groupings", default="", help="Corrected grouping file. The original 2023 file is refused")
+    parser.add_argument("--splits", default="",
+                        help="group-splits.csv: fail if names separated there would share a group (check only)")
     parser.add_argument("--unlinked", default="refresh-work/unlinked-owners.csv",
                         help="Optional list of court owners not on the site, to count how many now link")
     parser.add_argument("--report-dir", default="refresh-work/owner-refresh-report")
     parser.add_argument("--all-uses", action="store_true", help="Keep non-residential parcels too")
     parser.add_argument("--keep-rop-parcels", action="store_true",
                         help="Also keep non-residential parcels that have had an ROP case")
-    parser.add_argument("--strict-groupings", action="store_true",
-                        help="Do not join 2023 groupings that hold differently spelled names")
     parser.add_argument("--allow-remote", action="store_true",
                         help="Needed with --apply when the database is not on this machine")
     parser.add_argument("--apply", action="store_true", help="Write the changes (default: dry run)")
     parser.add_argument("--force", action="store_true", help="Write even if a check fails")
     args = parser.parse_args()
+    args.parcels = args.parcels or newest_city_export()
+    if not args.parcels:
+        print("Stopped: no %s found. Name a file with --city." % CITY_EXPORTS)
+        return 1
+    for path in (args.parcels, args.groupings, args.splits, args.former_owners, args.coords, args.geocoding):
+        if path and not os.path.exists(path):
+            print("Stopped: %s not found." % path)
+            return 1
 
     host = urlparse(app.config["SQLALCHEMY_DATABASE_URI"]).hostname or ""
     local = host in ("localhost", "127.0.0.1", "::1")
@@ -848,7 +939,15 @@ def main():
         return 1
 
     with app.app_context():
-        failures = refresh(args)
+        if not has_group_column():
+            print("Stopped: the eviction table has no group_id column. Run link_eviction_groups.py first.")
+            return 1
+        try:
+            failures = refresh(args)
+        except ValueError as err:
+            db.session.rollback()
+            print("Stopped: %s" % err)
+            return 1
         if not args.apply:
             db.session.rollback()
             print("Dry run: nothing was changed. Reports in %s" % args.report_dir)
@@ -858,7 +957,7 @@ def main():
             print("Stopped: nothing was changed. Rerun with --force after reading the report.")
             return 1
         db.session.commit()
-        print("Committed.")
+        print("Committed. Now run link_eviction_groups.py to link the court cases.")
     return 0
 
 
