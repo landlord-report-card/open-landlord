@@ -199,7 +199,7 @@ def test_share_of_year_setting(client, monkeypatch):
     assert isinstance(grades(client)["unit_count"], int)
 
 
-def test_owner_not_on_the_site_keeps_their_cases(client):
+def test_owner_not_on_the_site_keeps_their_cases(client, everyone_listed):
     code_case("c", "p1", 50)
     sale(buyer="unlisted:NEW BUYER")
     db.session.commit()

@@ -14,7 +14,7 @@ work from the names this script joins, so new cases, code cases and units follow
 What it changes
 - The landlord with the most properties stays, and keeps its page. A tie goes to the one with the most cases.
 - Every name, property and eviction of the others moves to it, and their emptied landlord rows are removed.
-  Links to the removed pages stop working.
+  Links to the removed pages forward to it.
 - A former owner the refresh added as a name without a page joins the same way.
 - A name that isn't on the site at all becomes one of the landlord's names, so its past cases count too.
 - Joins chain: if A is B and B is C, all three become one landlord.
@@ -34,7 +34,7 @@ from sqlalchemy.exc import OperationalError
 import ownership
 from app import app
 from link_eviction_groups import LOCK_TIMEOUT
-from models import db, Alias, Eviction, Landlord, Ownership, Property
+from models import db, Alias, Eviction, Landlord, Ownership, Property, save_redirects
 from populate_evictions import GroupLookup, name_key
 
 NAME_MAX = 80
@@ -253,6 +253,7 @@ def save(plan):
 			raise RuntimeError("The site changed since the preview, so nothing was saved: %s, not %s" % (dict(moved), dict(plan.moved)))
 		for row_id in plan.removed_landlords:
 			conn.execute(text("DELETE FROM landlord WHERE id = :id"), {"id": row_id})
+		save_redirects(conn, plan.moved_to)
 		# The live alias table has no id counter, so ids continue from the highest.
 		next_id = (conn.execute(text("SELECT MAX(id) FROM alias")).scalar() or 0) + 1
 		for n, (name, group_id) in enumerate(plan.new_aliases.items()):

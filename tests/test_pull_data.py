@@ -273,3 +273,18 @@ def test_violations_are_all_fetched_when_the_last_load_was_long_ago(city, databa
     db.session.commit()
     pull.populate_violations()
     assert city.violations_fetched == ["closed"]
+
+
+def test_losing_a_tenth_of_the_units_stops_the_load(monkeypatch):
+    def permit(case_id, units):
+        return {"case_id": case_id, "case_type": "ROP", "case_status": "Closed", "case_number": case_id, "parcel_id": case_id,
+                "apply_date": None, "final_date": datetime.now().strftime("%Y-%m-%dT05:00:00"), "address_line_1": case_id + " ELM ST",
+                "address_line_2": "", "number_of_residential_units_in_building": units, "number_of_units_to_receive_rops": units,
+                "units_to_receive_an_rop": "", "issue_rops": True}
+    rows = [permit("a", 9), permit("b", 1)]
+    with app.app_context():
+        monkeypatch.setattr(pull.utils, "permit_cases_query", lambda: type("Q", (), {
+            "all": lambda self: [pull.SimpleNamespace(**dict(r, final_date=datetime.now(), apply_date=None)) for r in rows]})())
+        pull.check_units(rows[:1])
+        with pytest.raises(pull.PullError):
+            pull.check_units(rows[1:])

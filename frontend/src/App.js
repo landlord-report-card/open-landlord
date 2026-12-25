@@ -4,6 +4,8 @@ import Search from './components/Search'
 import About from './components/About'
 import Faq from './components/Faq'
 import Top from './components/Top'
+import Privacy from './components/Privacy'
+import NotFound from './components/NotFound'
 import TakeAction from './components/TakeAction'
 import Landlord from './components/Landlord'
 import Property from './components/Property'
@@ -29,7 +31,8 @@ function App() {
           <Route path="/action" element={ <TakeAction />}/>
           <Route path="/landlord/:id" element={<Landlord />} />
           <Route path="/property/:id" element={<Property />} />
-          <Route path="/top" element={ <Top />}/>
+          <Route path="/privacy" element={ <Privacy />}/>
+          <Route path="*" element={ <NotFound />}/>
         </Routes>
         </Container>
         <Footer />

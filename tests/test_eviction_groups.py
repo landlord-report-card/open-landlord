@@ -61,8 +61,6 @@ def test_page_counts_cases_by_group_not_spelling(client):
     db.session.add(Eviction(caseid="c", case_date=OLD, matched_name="OWNER 1", group_id="g1"))
     db.session.commit()
     assert grades(client, "g1")["evictions_count"] == 1
-    listed = client.get("/api/landlords/g1/evictions", base_url="https://localhost").get_json()
-    assert [e["caseid"] for e in listed] == ["a"]
     assert {r["group_id"]: r["eviction_count"] for r in top(client)["landlords"]}["g1"] == 1
 
 

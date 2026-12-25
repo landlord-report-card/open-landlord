@@ -67,6 +67,21 @@ class Ownership(db.Model):
     possible_rename = db.Column(db.Boolean)
 
 
+class LandlordRedirect(db.Model):
+    """Where a landlord page went when its landlord was joined into another one."""
+    __tablename__ = "landlord_redirect"
+    old_group_id = db.Column(db.String(256), primary_key=True)
+    new_group_id = db.Column(db.String(256), nullable=False)
+
+
+def save_redirects(conn, moved_to):
+    """Record {old group id: new group id} in the open transaction. A group that is used again loses its old entry."""
+    LandlordRedirect.__table__.create(conn, checkfirst=True)
+    for old, new in moved_to.items():
+        conn.execute(text("DELETE FROM landlord_redirect WHERE old_group_id IN (:old, :new)"), {"old": old, "new": new})
+        conn.execute(text("INSERT INTO landlord_redirect (old_group_id, new_group_id) VALUES (:old, :new)"), {"old": old, "new": new})
+
+
 class CodeViolation(db.Model):
     __tablename__ = "codeviolation"
     code_violation_id  = db.Column(db.String(80), primary_key=True)

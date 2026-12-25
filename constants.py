@@ -6,6 +6,11 @@ DEFAULT_SORT_BY = "property_count"
 DEFAULT_SORT_DIRECTION = "desc"
 
 SEARCH_DEFAULT_MAX_RESULTS = 100
+MAX_PAGE_SIZE = 100
+
+# How long each web process keeps the citywide counts and grades. Working them out takes most of
+# a second, and every landlord page needs them. The data only changes when a daily job loads it.
+CACHE_SECONDS = 300
 
 GRADE_COLORS = {
   'A': "2cba00",
@@ -40,6 +45,10 @@ ROP_CLOSED_STATUS = 'Closed'
 ROP_NO_LONGER_RENTAL_STATUS = 'No Longer Rental'
 # A permit lasts 24 months from the date it was issued.
 ROP_VALID_DAYS = 730
+# When a property's last permit runs out, its unit count still holds for this long, marked "permit
+# expired", so a landlord can't lose a bad grade by not renewing (David, December 25, 2026). It holds
+# only for whoever owned the property when the permit ran out, and not after No Longer Rental.
+ROP_GRACE_DAYS = 365
 
 # Several issued permits at one building address can be renewals of each other, or permits
 # for different units (101 S Pearl St has one permit per floor or wing). True adds up permits
@@ -50,11 +59,13 @@ ADD_PERMITS_FOR_OTHER_UNITS = True
 SAME_BUILDING_MIN_UNITS = 20
 
 # Unit counts a person read from the city's permit site because the rules can't read them, by parcel
-# (David approved these December 25, 2026). Each holds until the city issues a permit after "checked".
+# (David approved these December 25, 2026). Each holds until the city issues a permit after "checked"
+# whose units can be read, and never past "until". Recheck them every quarter.
 UNIT_CORRECTIONS = {
     # Permit RCODE24-268684 lists 223 units by address. It ran out December 3, 2026, and the renewal,
     # RCODE26-291079, is open with violations. The permits still on file are old ones with no unit list.
-    "64.27-2-45": {"units": 223, "checked": date(2026, 12, 25)},  # 107 Lincoln Ave, DV Apartments
+    # Like any other expired permit, its count holds for a year (ROP_GRACE_DAYS).
+    "64.27-2-45": {"units": 223, "checked": date(2026, 12, 25), "until": date(2027, 12, 3)},  # 107 Lincoln Ave, DV Apartments
     "64.28-1-18": {"units": 9, "checked": date(2026, 12, 25)},  # 718 Central Ave, RCODE25-271788
     "65.37-2-8": {"units": 4, "checked": date(2026, 12, 25)},  # 523 Central Ave, RCODE25-275035
     # Four permits under slightly different addresses add up to 86, but the building has 81 units.
@@ -68,9 +79,10 @@ UNIT_CORRECTIONS = {
 UNITS_WHEN_NONE_PERMITTED = None
 
 # The worst grade that a landlord's only case in the past year (evictions and code violations
-# together) can get. GRADE_C holds the landlord at a B- overall (David, December 24, 2026). GRADE_A
-# ignores the case, for an A overall. None counts it in full. The averages count every case either way.
-SINGLE_CASE_WORST_GRADE = GRADE_C
+# together) can get. GRADE_D holds the landlord at a C overall (David, December 25, 2026, replacing the
+# B- of the day before, which was GRADE_C). GRADE_A ignores the case, for an A overall. None counts it
+# in full, which can reach a C-. The averages count every case either way.
+SINGLE_CASE_WORST_GRADE = GRADE_D
 
 # Count code cases and rental units for whoever owned the property at the time, from the
 # ownership table. False, or an empty table, counts them all for the owner on the site.
@@ -82,6 +94,6 @@ OWNERSHIP_RECORDS_START = date(2017, 1, 1)
 # share of its units. False counts all of its units.
 UNITS_BY_SHARE_OF_YEAR = False
 # The date the site's own owner list (property and landlord tables) best agrees with. Used when
-# none of a property's owner names match the landlord the site lists. Update it when the owner
-# data is refreshed.
+# none of a property's owner names match the landlord the site lists. Only for a database that
+# populate_owners.py has never refreshed: after that, the date of the city list it loaded is used.
 SITE_OWNERS_AS_OF = date(2025, 3, 1)

@@ -38,7 +38,7 @@ from sqlalchemy.exc import OperationalError
 
 from app import app
 from link_eviction_groups import LOCK_TIMEOUT, plan_links
-from models import db, Alias, DataLoad, Eviction, Landlord, Property
+from models import db, Alias, DataLoad, Eviction, Landlord, Property, save_redirects
 from build_group_splits import name_key, read_csv, write_csv
 
 # The date the site's owner list best agrees with, until the owner refresh replaces it.
@@ -103,6 +103,7 @@ class Plan:
 		self.new_landlords = []      # {"name", "address", "group_id"}
 		self.renamed_landlords = {}  # landlord row id -> {"name", "address"}
 		self.removed_landlords = []  # landlord row ids
+		self.moved_to = {}  # group whose names all moved to one other group -> that group
 		self.unsettled = []          # properties no record settles: (parcel, address)
 		self.unknown_aliases = []    # names in a split group that the splits file does not list
 		self.problems = []           # reasons not to save
@@ -206,6 +207,10 @@ def make_plan(decisions, history, aliases, landlords, properties, evictions):
 			plan.evictions[row_id] = new
 			plan.note("eviction moved", "case row %d" % row_id, matched_name, group_id, new)
 
+	went_to = defaultdict(set)
+	for row_id, _, group_id in aliases:
+		went_to[group_id].add(plan.aliases.get(row_id, group_id))
+	plan.moved_to = {old: next(iter(new)) for old, new in went_to.items() if len(new) == 1 and old not in new}
 	used = {plan.properties.get(row_id, group_id) for row_id, _, _, group_id in properties}
 	used |= {plan.evictions.get(row_id, group_id) for row_id, _, group_id in evictions}
 	plan_landlords(plan, decisions, changing, landlords, names_after, used)
@@ -282,6 +287,7 @@ def save(plan):
 		next_id = (conn.execute(text("SELECT MAX(id) FROM landlord")).scalar() or 0) + 1
 		for n, values in enumerate(plan.new_landlords):
 			conn.execute(text("INSERT INTO landlord (id, name, address, group_id) VALUES (:id, :name, :address, :group_id)"), dict(values, id=next_id + n))
+		save_redirects(conn, plan.moved_to)
 		after = counts(conn)
 		before["landlord"] += len(plan.new_landlords) - len(plan.removed_landlords)
 		if before != after:

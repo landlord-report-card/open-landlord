@@ -8,6 +8,9 @@ import Row from 'react-bootstrap/Row';
 import { Accordion } from "react-bootstrap";
 import Alert from 'react-bootstrap/Alert';
 import CodeViolations from './CodeViolations';
+import CorrectPage from './CorrectPage';
+import LoadError from './LoadError';
+import NotFound from './NotFound';
 import { MapWidget } from './Maps';
 
 
@@ -18,12 +21,12 @@ function PropertyUnsafeUnfitWarning(props) {
         <Alert variant="danger">
             <Accordion>
               <Accordion.Item className="bg-color-warning" eventKey="0">
-                <Accordion.Header><h5 className="warning">Warning about this property!</h5></Accordion.Header>
+                <Accordion.Header><h5 className="warning">Unsafe or unfit case in the past year</h5></Accordion.Header>
                 <Accordion.Body className="alert-danger">
                   <span className="font-typewriter">
-                  <p>This property has been deemed unsafe or unfit for habitability by the City of Albany within the past year.</p>
-                  <p>Call the City of Albany Code Department to determine if the unit you're looking at has been deemed unsafe or unfit. <a target="_blank" rel="noreferrer" href="https://www.albanyny.gov/2038/Code-Enforcement#:~:text=Unsafe%2FUnfit%20Orders,gas%2C%20electricity%2C%20or%20heat%20utilities">Learn More</a></p>
-                  <p>Violation Number: <a target="_blank" rel="noreferrer" href={"https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/code/" + props.property.unsafe_unfit_case_id}>{props.property.unsafe_unfit_case_number} </a></p>
+                  <p>The City of Albany opened an unsafe or unfit case at this property in the past year. {props.property.unsafe_unfit_is_closed ? "The city has since closed it." : "It is still open."}</p>
+                  <p>Call the City of Albany Code Department to find out if the unit you're looking at is affected. <a target="_blank" rel="noreferrer" href="https://www.albanyny.gov/2038/Code-Enforcement#:~:text=Unsafe%2FUnfit%20Orders,gas%2C%20electricity%2C%20or%20heat%20utilities">Learn More</a></p>
+                  <p>Case number: <a target="_blank" rel="noreferrer" href={"https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/code/" + props.property.unsafe_unfit_case_id}>{props.property.unsafe_unfit_case_number} </a></p>
                   </span>
                 </Accordion.Body>
               </Accordion.Item>
@@ -35,6 +38,14 @@ function PropertyUnsafeUnfitWarning(props) {
 
 function PropertyNoROPWarning(props) {
     if (props.property.has_rop) return null;
+    if (props.property.owner.is_private_owner) {
+        return (
+            <Alert variant="light" className="font-typewriter">
+              We found no rental permit for this property. An owner who lives there and doesn’t rent it out doesn’t need one.
+              If you rent here, <a target="_blank" rel="noreferrer" href="https://www.albanyny.gov/2037/Residential-Occupancy-Permits">read about rental permits</a>.
+            </Alert>
+        )
+    }
     return (
         <Alert variant="danger">
             <Accordion>
@@ -54,7 +65,8 @@ function PropertyNoROPWarning(props) {
 
 function unitCountText(property) {
     if (property.unit_count === null) return 'Unclear in city records';
-    return property.unit_count + (property.unit_count_at_least ? ' or more' : '');
+    return property.unit_count + (property.unit_count_at_least ? ' or more' : '')
+        + (property.unit_count_permit_expired ? ' (permit expired)' : '');
 }
 
 function PropertyInfo(props) {
@@ -106,21 +118,23 @@ export default function Property () {
     let { id } = useParams();
 
     const [property, setProperty] = React.useState(null)
+    const [problem, setProblem] = React.useState(null)
 
     React.useEffect(() => {
       axios.get("/api/properties/" + id).then((response) => {
         const propertyResponse = response.data;
         document.title = propertyResponse.address;
 
-        axios.get("/api/landlords/" + response.data.group_id).then((response2) => {
+        return axios.get("/api/landlords/" + response.data.group_id).then((response2) => {
           propertyResponse["owner"] = response2.data;
           setProperty(propertyResponse);
         });
-      });
+      }).catch((error) => setProblem(error.response?.status === 404 ? "missing" : "failed"));
     }, [id]);
 
+    if (problem === "missing") return <NotFound />;
+    if (problem) return <LoadError />;
     if (!property) return null;
-
 
 return (
     <>
@@ -169,6 +183,7 @@ return (
           olderNote="Cases since 2017, when our ownership records start."
           none={`No code violations at other properties of ${property.owner.name} in the past year.`}
         />
+        <CorrectPage name={property.address} />
       </Container>
     </>
   );
