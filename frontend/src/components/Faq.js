@@ -22,7 +22,7 @@ export default function Faq () {
         <p>A Limited Liability Company (LLC) is a business structure which protects its owners from being personally responsible for liability and debts. This means rather than suing an individual landlord for their belongings you are suing an entity. LLCs are also a means of obfuscating who actually owns a property, making it increasingly difficult to determine who you are paying and who is responsible for your household wellbeing. What’s more, it can be very difficult to sue an LLC. To establish an LLC, members must have a lawyer on retainer.</p>
 
         <p><strong>Where does the information come from?</strong></p> 
-        <p>All data utilized is public information from the City of Albany.</p>
+        <p>All data used is public information. Property, permit, and code case data come from the City of Albany. Eviction filings come from Albany City Court calendars.</p>
     </div>
     );
 }
