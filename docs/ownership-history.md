@@ -13,6 +13,8 @@ assessment rolls and city exports. The file isn't in this repo.
   properties they no longer own "Since sold".
 - A property page lists every case at the address and marks the ones from before the owner shown on the
   page "Previous owner". It never names a previous owner.
+- A second list on the property page shows the current owner's cases at their other properties, the same
+  ones as on their landlord page.
 - "Ownership changed around this time" marks a case when the change has no exact date and the case
   could belong to either owner.
 - A change that may only be a new name gets no mark until a person decides (see `--same-owner` below).

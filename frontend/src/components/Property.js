@@ -153,8 +153,21 @@ return (
         <CodeViolations
           url={`/api/properties/${id}/violations`}
           hasHistory={property.has_ownership_history}
+          title="Code Violations at This Property"
+          none="No code violations at this property in the past year."
           note={"Every case at this address. \u201cPrevious owner\u201d means the case was opened before the current owner took over."}
           olderNote="Cases since 2017, when our ownership records start."
+        />
+        <CodeViolations
+          url={`/api/landlords/${property.group_id}/code_violations`}
+          hasHistory={property.has_ownership_history}
+          exceptPropertyId={property.id}
+          showAddress
+          limit={10}
+          title="Code Violations at This Owner’s Other Properties"
+          note={`Cases opened while ${property.owner.name} owned the property, including properties they have since sold.`}
+          olderNote="Cases since 2017, when our ownership records start."
+          none={`No code violations at other properties of ${property.owner.name} in the past year.`}
         />
       </Container>
     </>
