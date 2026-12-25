@@ -312,7 +312,11 @@ body > #root > div {
   overflow-wrap: anywhere;
 }
 
-.case-table .case-number, .case-table .case-status {
+.case-table .case-address {
+  overflow-wrap: break-word;
+}
+
+.case-table .case-number, .case-table .case-status, .case-table .case-cited {
   white-space: nowrap;
 }
 
@@ -373,4 +377,5 @@ body > #root > div {
   .case-table td.case-description { order: 2; }
   .case-table td.case-code { order: 3; }
   .case-table td.case-opened, .case-table.with-address td.case-opened { order: 4; width: auto; }
+  .case-table td.case-cited { order: 5; }
 }
