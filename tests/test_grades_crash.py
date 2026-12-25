@@ -65,13 +65,13 @@ def grades(client, gid="g1"):
 
 def test_empty_database(client):
     body = grades(client)
-    assert body["evictions_grade"] == "A"
-    assert body["code_violations_grade"] == "A"
+    assert (body["grade"], body["evictions_grade"], body["evictions_per_unit"]) == (None, None, None)
     stats = client.get("/api/stats", base_url="https://localhost")
     assert stats.status_code == 200
 
 
 def test_only_one_owner_has_evictions(client):
+    add_rop(1, 1)
     add_eviction(1, 1)
     add_violation(1, 1)
     db.session.commit()
@@ -83,6 +83,7 @@ def test_only_one_owner_has_evictions(client):
 def test_all_owners_have_the_same_rate(client):
     # Two owners with one eviction each: the spread is zero.
     for owner in (1, 2):
+        add_rop(owner, 1)
         add_eviction(owner, 1)
         add_violation(owner, 1)
     db.session.commit()
@@ -93,7 +94,7 @@ def test_all_owners_have_the_same_rate(client):
 def test_registered_units_but_no_cases(client):
     add_rop(1, 4)
     db.session.commit()
-    grades(client, "g1")
+    assert grades(client, "g1")["grade"] == "A"
 
 
 def test_normal_spread_still_grades(client):
@@ -106,6 +107,57 @@ def test_normal_spread_still_grades(client):
     add_eviction(3, 0)
     db.session.commit()
     assert grades(client, "g1")["evictions_grade"] in {"D", "F"}
+
+
+def add_landlords_with_one_two_and_many_cases():
+    for owner in (1, 2, 3):
+        add_rop(owner, 1 if owner == 1 else 50)
+    add_eviction(1, 0)
+    add_eviction(2, 0)
+    add_violation(2, 0)
+    for n in range(3):
+        add_eviction(3, n)
+    db.session.commit()
+
+
+def test_single_case_can_count_in_full(client, monkeypatch):
+    add_landlords_with_one_two_and_many_cases()
+    monkeypatch.setattr(constants, "SINGLE_CASE_WORST_GRADE", None)
+    body = grades(client, "g1")
+    assert (body["evictions_grade"], body["grade"]) == ("F", "C-")
+
+
+@pytest.mark.parametrize("worst, overall", [("GRADE_C", "B-"), ("GRADE_A", "A")])
+def test_single_case_worst_grade(client, monkeypatch, worst, overall):
+    add_landlords_with_one_two_and_many_cases()
+    averages = utils.get_city_average_stats()
+    before = {gid: grades(client, gid)["grade"] for gid in ("g2", "g3")}
+    monkeypatch.setattr(constants, "SINGLE_CASE_WORST_GRADE", getattr(constants, worst))
+    body = grades(client, "g1")
+    assert (body["grade"], body["evictions_grade"], body["evictions_count"]) == (overall, worst[-1], 1)
+    # One eviction and one code violation are two cases, so g2 is graded on both.
+    assert {gid: grades(client, gid)["grade"] for gid in ("g2", "g3")} == before
+    assert utils.get_city_average_stats() == averages
+    assert {row["group_id"]: row["grade"] for row in top(client)["landlords"]} == {"g1": overall, **before}
+
+
+def test_single_case_holds_at_b_minus(client):
+    add_landlords_with_one_two_and_many_cases()
+    assert grades(client, "g1")["grade"] == "B-"
+
+
+def test_single_case_keeps_a_better_grade():
+    stats = {"evictions_count": 1, "code_violations_count": 0, "evictions_per_unit": 0.1, "code_violations_per_unit": 0}
+    averages = {"mean_evictions_per_unit": 1.0, "std_dev_evictions": 1.0,
+                "mean_code_violations_per_unit": 1.0, "std_dev_code_violations": 1.0}
+    assert utils.add_grade_and_color(stats, averages)["evictions_grade"] == "B"
+
+
+def test_single_case_still_needs_units(client, monkeypatch):
+    monkeypatch.setattr(constants, "SINGLE_CASE_WORST_GRADE", constants.GRADE_A)
+    add_eviction(1, 0)
+    db.session.commit()
+    assert grades(client, "g1")["grade"] is None
 
 
 def test_safe_stdev():
