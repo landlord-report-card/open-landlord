@@ -49,6 +49,18 @@ ADD_PERMITS_FOR_OTHER_UNITS = True
 # are one building filed twice.
 SAME_BUILDING_MIN_UNITS = 20
 
+# Unit counts a person read from the city's permit site because the rules can't read them, by parcel
+# (David approved these December 25, 2026). Each holds until the city issues a permit after "checked".
+UNIT_CORRECTIONS = {
+    # Permit RCODE24-268684 lists 223 units by address. It ran out December 3, 2026, and the renewal,
+    # RCODE26-291079, is open with violations. The permits still on file are old ones with no unit list.
+    "64.27-2-45": {"units": 223, "checked": date(2026, 12, 25)},  # 107 Lincoln Ave, DV Apartments
+    "64.28-1-18": {"units": 9, "checked": date(2026, 12, 25)},  # 718 Central Ave, RCODE25-271788
+    "65.37-2-8": {"units": 4, "checked": date(2026, 12, 25)},  # 523 Central Ave, RCODE25-275035
+    # Four permits under slightly different addresses add up to 86, but the building has 81 units.
+    "65.16-3-16.1": {"units": 81, "checked": date(2026, 12, 25)},  # 425 N Pearl St
+}
+
 # Landlords with no permitted units on file get no grade, and stay out of the averages and spread
 # that others are graded against (David, December 24, 2026). Some do have rental units, such as the
 # Housing Authority. Once utils.get_units_by_group finds a count for them, from any source, they are
