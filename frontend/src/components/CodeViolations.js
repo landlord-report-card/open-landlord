@@ -12,9 +12,18 @@ function toShow(violations, exceptPropertyId) {
     && (exceptPropertyId === undefined || v.property_id !== exceptPropertyId));
 }
 
-// Case dates have no time zone. Reading them as UTC keeps the day the city recorded.
-function formatDate(date) {
-  return date && new Date(date).toLocaleDateString(undefined, { timeZone: "UTC" });
+function formatDate(date, timeZone) {
+  return date && new Date(date).toLocaleDateString(undefined, { timeZone });
+}
+
+// The city sends case dates in Albany time without saying so. Reading them as UTC keeps the day.
+function formatCaseOpened(date) {
+  return formatDate(date, "UTC");
+}
+
+// Citation dates really are in UTC, so an evening one falls on the next day unless converted.
+function formatCited(date) {
+  return formatDate(date, "America/New_York");
 }
 
 function CaseTag({ show, className, children }) {
@@ -38,6 +47,7 @@ function ViolationsTable({ violations, showAddress, limit }) {
           <th scope="col">Description</th>
           <th scope="col">Status</th>
           <th scope="col">Case opened</th>
+          <th scope="col">Cited</th>
         </tr>
       </thead>
       <tbody>
@@ -62,9 +72,12 @@ function ViolationsTable({ violations, showAddress, limit }) {
             <td className="case-description">{v.code_description}</td>
             <td className={"case-status" + (UNFIXED_STATUSES.includes(v.status) ? " text-danger" : "")}>{v.status}</td>
             <td className="case-opened">
-              <span className="d-lg-none">Case opened </span>{formatDate(v.issue_date)}
+              <span className="d-lg-none">Case opened </span>{formatCaseOpened(v.case_opened)}
               <CaseTag show={v.previous_owner} className="case-tag-owner">Previous owner</CaseTag>
               <CaseTag show={v.ownership_changed} className="case-tag-changed">Ownership changed around this time</CaseTag>
+            </td>
+            <td className="case-cited">
+              {v.cited && <><span className="d-lg-none">Cited </span>{formatCited(v.cited)}</>}
             </td>
           </tr>
         ))}

@@ -377,7 +377,7 @@ def _violations_query(older):
     """Code violations with their case, newest first: the past year, or everything older on record."""
     query = db.session.query(
             CodeViolation.code_violation_id, CodeViolation.code_number, CodeViolation.code_description,
-            CodeViolation.status, CodeCase.case_id, CodeCase.case_number, CodeCase.apply_date, CodeCase.parcel_id)\
+            CodeViolation.status, CodeViolation.issue_date, CodeCase.case_id, CodeCase.case_number, CodeCase.apply_date, CodeCase.parcel_id)\
         .select_from(CodeViolation)\
         .join(CodeCase, CodeCase.case_id == CodeViolation.code_case_id)\
         .order_by(CodeCase.apply_date.desc(), CodeCase.case_number, CodeViolation.code_violation_id)
@@ -391,7 +391,8 @@ def _violation_dict(row):
         "code_violation_id": row.code_violation_id, "code_number": row.code_number,
         "code_description": row.code_description, "status": row.status,
         "case_id": row.case_id, "case_number": row.case_number,
-        "issue_date": row.apply_date,  # the day the case was opened
+        "case_opened": row.apply_date,  # Albany time
+        "cited": row.issue_date,  # when the city formally cited it, in UTC. None when it hasn't.
     }
 
 

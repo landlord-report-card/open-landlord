@@ -145,7 +145,19 @@ def test_property_lists_everything_newest_first_without_names(client):
     assert [(v["case_number"], v["previous_owner"], v["ownership_changed"]) for v in rows] == \
         [("after", False, False), ("before", True, False)]
     assert set(rows[0]) == {"case_id", "case_number", "code_description", "code_number", "code_violation_id",
-                            "issue_date", "ownership_changed", "previous_owner", "status"}
+                            "case_opened", "cited", "ownership_changed", "previous_owner", "status"}
+
+
+def test_opened_and_cited_dates_are_separate(client):
+    code_case("cited", 50)
+    code_case("not cited", 40)
+    db.session.flush()
+    db.session.get(CodeViolation, "vcited").issue_date = datetime(2026, 9, 10, 16, 32)
+    db.session.commit()
+    for rows in (building(client), landlord(client, "g1")):
+        assert [(v["case_number"], v["cited"]) for v in rows] == \
+            [("not cited", None), ("cited", "Thu, 10 Sep 2026 16:32:00 GMT")]
+        assert rows[1]["case_opened"] == ago(50).strftime("%a, %d %b %Y 09:00:00 GMT")
 
 
 def test_unclear_dates_are_marked_on_both_pages(client):
