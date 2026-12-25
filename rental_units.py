@@ -405,10 +405,15 @@ def _corrected_units(cases, today):
 	return ParcelUnits(correction["units"], SOURCE_CORRECTED)
 
 
+def last_valid_day(permit):
+	"""The last day a closed permit is valid."""
+	return _as_date(permit.final_date) + timedelta(days=constants.ROP_VALID_DAYS)
+
+
 def _units_when_expired(cases, today):
 	"""The count on the last day the parcel had a valid permit, if that was within ROP_GRACE_DAYS."""
 	today = today or date.today()
-	ended = [_as_date(c.final_date) + timedelta(days=constants.ROP_VALID_DAYS) for c in cases if is_closed_permit(c)]
+	ended = [last_valid_day(c) for c in cases if is_closed_permit(c)]
 	for last_day in sorted({day for day in ended if day < today and (today - day).days <= constants.ROP_GRACE_DAYS}, reverse=True):
 		then = _count_parcel(cases, last_day)
 		if then.source != SOURCE_NO_PERMIT:

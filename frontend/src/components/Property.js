@@ -36,31 +36,31 @@ function PropertyUnsafeUnfitWarning(props) {
 }
 
 
-function PropertyNoROPWarning(props) {
-    if (props.property.has_rop) return null;
-    if (props.property.owner.is_private_owner) {
-        return (
-            <Alert variant="light" className="font-typewriter">
-              We found no rental permit for this property. An owner who lives there and doesn’t rent it out doesn’t need one.
-              If you rent here, <a target="_blank" rel="noreferrer" href="https://www.albanyny.gov/2037/Residential-Occupancy-Permits">read about rental permits</a>.
-            </Alert>
-        )
-    }
+// What a renter can do about a missing or expired rental permit. Closed until clicked.
+function RentHereBox({ property }) {
+    if (property.has_rop) return null;
+    // The date has no time, so read it as UTC to keep the day.
+    const expired = property.rop_expired_on && new Date(property.rop_expired_on).toLocaleDateString('en-US',
+        { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
     return (
-        <Alert variant="danger">
-            <Accordion>
-              <Accordion.Item className="bg-color-warning" eventKey="0">
-                <Accordion.Header><h5 className="warning">Are you renting this property?</h5></Accordion.Header>
-                <Accordion.Body className="alert-danger">
-                  <span className="font-typewriter">
-                  <p>This property does not appear to be registered as a rental property with the City of Albany as it does not have an active ROP/Residential Occupancy Permit on file.</p>
-                  <p>If it is currently being rented, check Albany's <a target="_blank" rel="noreferrer" href="https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/home">Self Service Portal</a> or call the City of Albany Code Department to determine if the unit you're looking at has an ROP and is safe to be rented. <a target="_blank" rel="noreferrer" href="https://www.albanyny.gov/2037/Residential-Occupancy-Permits">Learn More</a></p>
-                  </span>
-                </Accordion.Body>
-              </Accordion.Item>
-            </Accordion>
-        </Alert>
-        )
+        <details className="rent-here font-typewriter">
+          <summary>
+            <span>
+              <span className="rent-here-title font-handwritten">Do you rent here?</span>
+              {expired ? `The rental permit expired on ${expired}.` : "We found no rental permit for this address."} See what you can do.
+            </span>
+          </summary>
+          <div className="rent-here-steps">
+            <ul>
+              <li><strong>Check</strong> <a target="_blank" rel="noreferrer" href="https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/home">the city’s records</a>. Ours can be out of date.</li>
+              <li><strong>Ask</strong> the owner for the permit before you sign or pay a deposit.</li>
+              <li><strong>Report</strong> a rental without a permit: Code Enforcement, <a href="tel:+15184345995">518-434-5995</a>.</li>
+              <li><strong>Get free help</strong> from United Tenants of Albany: <a href="tel:+15184368997">518-436-8997</a>, ext. 3. Talk to them before you stop paying rent.</li>
+            </ul>
+            <p className="mb-0">Homes where only the owner or their family lives don’t need a permit.</p>
+          </div>
+        </details>
+    )
 }
 
 function unitCountText(property) {
@@ -139,7 +139,7 @@ export default function Property () {
 return (
     <>
       <PropertyUnsafeUnfitWarning property={property}/>
-      <PropertyNoROPWarning property={property}/>
+      <RentHereBox property={property}/>
       <Container className="container font-typewriter">
         <Row>
           {/* Property info on the left */}

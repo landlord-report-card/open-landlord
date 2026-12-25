@@ -267,12 +267,14 @@ def test_property_page_with_only_a_voided_permit(client):
     add_case("voided", 10, issued=None, number_of_units_to_receive_rops=2, units_to_receive_an_rop="VOID")
     body = get(client, "/api/properties/1")
     assert (body["has_rop"], body["expired_rop"], body["unit_count"], body["rop_case_id"]) == (False, False, 0, None)
+    assert body["rop_expired_on"] is None
 
 
 def test_property_page_expired_permit(client):
     add_case("old", 900, issued=None)
     body = get(client, "/api/properties/1")
     assert (body["has_rop"], body["expired_rop"], body["rop_case_number"]) == (False, True, "old")
+    assert body["rop_expired_on"] == (date.today() - timedelta(days=170)).isoformat()
 
 
 def test_property_page_valid_permit_with_a_blank_issue_field(client):

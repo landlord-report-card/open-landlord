@@ -318,6 +318,7 @@ def get_property_permit_info(parcel_id):
     return {
         "has_rop": is_current,
         "expired_rop": permit is not None and not is_current,
+        "rop_expired_on": rental_units.last_valid_day(permit).isoformat() if permit and not is_current else None,
         "rop_case_id": permit.case_id if permit else None,
         "rop_case_number": permit.case_number if permit else None,
         "rop_issue_date": permit.final_date if permit else None,
