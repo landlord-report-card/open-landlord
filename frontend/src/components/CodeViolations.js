@@ -4,6 +4,8 @@ import Card from 'react-bootstrap/Card';
 
 const NOTICES = ["* Initial Notice *", "** Final Notice **"];
 const OLDEST_YEAR = 2017;
+// The city marks a violation "In Violation" until it is fixed, then "In Compliance".
+const UNFIXED_STATUSES = ["In Violation", "Open"];
 
 function toShow(violations, exceptPropertyId) {
   return violations.filter(v => !NOTICES.includes(v.code_number)
@@ -58,7 +60,7 @@ function ViolationsTable({ violations, showAddress, limit }) {
             </td>
             <td className="case-code">{v.code_number}</td>
             <td className="case-description">{v.code_description}</td>
-            <td className={"case-status" + (v.status === "Open" ? " text-danger" : "")}>{v.status}</td>
+            <td className={"case-status" + (UNFIXED_STATUSES.includes(v.status) ? " text-danger" : "")}>{v.status}</td>
             <td className="case-issued">
               {formatDate(v.issue_date)}
               <CaseTag show={v.previous_owner} className="case-tag-owner">Previous owner</CaseTag>
