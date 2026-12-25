@@ -37,7 +37,7 @@ function ViolationsTable({ violations, showAddress, limit }) {
           <th scope="col">Code</th>
           <th scope="col">Description</th>
           <th scope="col">Status</th>
-          <th scope="col">Issued</th>
+          <th scope="col">Case opened</th>
         </tr>
       </thead>
       <tbody>
@@ -61,8 +61,8 @@ function ViolationsTable({ violations, showAddress, limit }) {
             <td className="case-code">{v.code_number}</td>
             <td className="case-description">{v.code_description}</td>
             <td className={"case-status" + (UNFIXED_STATUSES.includes(v.status) ? " text-danger" : "")}>{v.status}</td>
-            <td className="case-issued">
-              {formatDate(v.issue_date)}
+            <td className="case-opened">
+              <span className="d-lg-none">Case opened </span>{formatDate(v.issue_date)}
               <CaseTag show={v.previous_owner} className="case-tag-owner">Previous owner</CaseTag>
               <CaseTag show={v.ownership_changed} className="case-tag-changed">Ownership changed around this time</CaseTag>
             </td>
