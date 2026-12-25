@@ -379,3 +379,59 @@ body > #root > div {
   .case-table td.case-opened, .case-table.with-address td.case-opened { order: 4; width: auto; }
   .case-table td.case-cited { order: 5; }
 }
+
+.rent-here {
+  margin-bottom: 1rem;
+  border: 1px solid #dee2e6;
+  border-left: 5px solid #ffc107;
+  border-radius: 6px;
+  background-color: #f8f9fa;
+}
+
+.rent-here summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.rent-here summary::-webkit-details-marker {
+  display: none;
+}
+
+.rent-here summary::after {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 6px 4px;
+  border: solid #0d6efd;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.rent-here[open] summary::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+
+.rent-here-title {
+  display: block;
+  font-size: 1.4rem;
+}
+
+.rent-here-steps {
+  padding: 0 16px 14px;
+}
+
+.rent-here-steps ul {
+  margin-bottom: 10px;
+  padding-left: 20px;
+}
+
+.rent-here-steps li {
+  margin-bottom: 6px;
+}
