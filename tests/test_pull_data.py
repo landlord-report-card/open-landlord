@@ -219,9 +219,9 @@ def test_permit_without_custom_fields_is_blank(city, monkeypatch):
         assert pull.fetch_permit_fields(permit("x"))["units_to_receive_an_rop"] == ""
 
 
-def add_enforcement_case(case_id, closed_days_ago, violations=1):
+def add_enforcement_case(case_id, closed_days_ago, violations=1, status="Closed"):
     final = None if closed_days_ago is None else datetime.now() - timedelta(days=closed_days_ago)
-    db.session.add(CodeCase(case_id=case_id, case_type="CODE ENFORCEMENT", final_date=final))
+    db.session.add(CodeCase(case_id=case_id, case_type="CODE ENFORCEMENT", case_status=status, final_date=final))
     for n in range(violations):
         db.session.add(CodeViolation(code_violation_id="old-%s-%d" % (case_id, n), code_case_id=case_id))
 
@@ -230,7 +230,7 @@ def test_violations_of_long_closed_cases_are_kept(city, database):
     add_enforcement_case("long-closed", 400)
     add_enforcement_case("long-closed-none-stored", 400, violations=0)
     add_enforcement_case("just-closed", 10)
-    add_enforcement_case("open", None)
+    add_enforcement_case("open", None, status="Open")
     db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=2), row_count=3))
     db.session.commit()
     pull.populate_violations()
@@ -238,6 +238,30 @@ def test_violations_of_long_closed_cases_are_kept(city, database):
     assert {v.code_violation_id for v in db.session.query(CodeViolation).all()} == {
         "old-long-closed-0", "new-just-closed", "new-long-closed-none-stored", "new-open"}
     assert db.session.query(DataLoad).order_by(DataLoad.id.desc()).first().row_count == 4
+
+
+def test_violations_of_active_cases_with_an_old_closed_date_are_fetched(city, database):
+    # The city leaves the old closed date on a case that became active again (CODE26-286470).
+    for status in ["In Prosecution", "In Violation", "In Collections", "Open", None]:
+        add_enforcement_case(str(status), 400, status=status)
+    for status in pull.FINISHED_STATUSES:
+        add_enforcement_case(status, 400, status=status)
+    db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=2), row_count=8))
+    db.session.commit()
+    pull.populate_violations()
+    assert sorted(city.violations_fetched) == ["In Collections", "In Prosecution", "In Violation", "None", "Open"]
+
+
+def test_a_case_that_just_ended_with_an_old_closed_date_is_fetched_once_more(city, database, monkeypatch):
+    add_enforcement_case("case", 400, status="In Prosecution")
+    db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=2), row_count=1))
+    db.session.commit()
+    monkeypatch.setattr(pull, "build_full_code_case_results", lambda: [permit("case", 400, case_type="CODE ENFORCEMENT")])
+    assert pull.main() == 0
+    assert city.violations_fetched == ["case"]
+    assert pull.main() == 0
+    assert city.violations_fetched == ["case"]
+    assert db.session.query(CodeViolation).one().code_violation_id == "new-case"
 
 
 def test_violations_are_all_fetched_when_the_last_load_was_long_ago(city, database):

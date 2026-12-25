@@ -26,6 +26,9 @@ MIN_SHARE_OF_EXISTING = 0.95
 BACKFILL_PER_RUN = 10000
 # Violations are fetched again until a case has been closed this long.
 VIOLATIONS_SETTLE_DAYS = 90
+# A closed date alone doesn't mean a case is over: the city leaves the old one on cases that
+# became active again. Only these statuses do.
+FINISHED_STATUSES = ["Closed", "No Longer Rental", "In Compliance"]
 
 
 class PullError(Exception):
@@ -239,7 +242,20 @@ def settled_violations_cutoff():
 	return last_load - timedelta(days=VIOLATIONS_SETTLE_DAYS) if last_load else None
 
 
-def populate_violations():
+def unfinished_enforcement_cases():
+	"""The ids of the code enforcement cases stored as still active."""
+	rows = db.session.query(CodeCase.case_id).filter(
+		CodeCase.case_type == constants.CODE_VIOLATIONS_TYPE,
+		or_(CodeCase.case_status.is_(None), CodeCase.case_status.notin_(FINISHED_STATUSES)))
+	return {row.case_id for row in rows}
+
+
+def populate_violations(recently_active=()):
+	"""Load violations, reusing the stored ones of cases that ended long ago.
+
+	recently_active holds ids of cases that were active until this run. They are fetched once
+	more even if finished now, because their closed date can be older than their last changes.
+	"""
 	with app.app_context():
 		# Get all code cases of type code enforcement
 		code_enforcement_cases = CodeCase.query.filter(CodeCase.case_type == 'CODE ENFORCEMENT')
@@ -250,11 +266,12 @@ def populate_violations():
 		cutoff = settled_violations_cutoff()
 		if cutoff is not None:
 			settled = db.session.query(CodeCase.case_id).filter(
-				CodeCase.case_type == 'CODE ENFORCEMENT', CodeCase.final_date < cutoff)
+				CodeCase.case_type == 'CODE ENFORCEMENT', CodeCase.final_date < cutoff,
+				CodeCase.case_status.in_(FINISHED_STATUSES), CodeCase.case_id.notin_(recently_active))
 			replaced = replaced.filter(or_(CodeViolation.code_case_id.is_(None), CodeViolation.code_case_id.notin_(settled)))
 			has_violations = db.session.query(CodeViolation.code_case_id).filter(CodeViolation.code_case_id.isnot(None))
 			code_enforcement_cases = code_enforcement_cases.filter(or_(
-				CodeCase.final_date.is_(None), CodeCase.final_date >= cutoff, CodeCase.case_id.notin_(has_violations)))
+				CodeCase.case_id.notin_(settled), CodeCase.case_id.notin_(has_violations)))
 		existing_count = CodeViolation.query.count()
 		kept_count = existing_count - replaced.count()
 		logging.error(f"Keeping {kept_count} violations of cases closed long ago")
@@ -313,6 +330,7 @@ def populate_violations():
 
 
 def populate_code_cases():
+	"""Replace the stored cases. Returns the ids of code enforcement cases that were active before."""
 	json_results = build_full_code_case_results()
 	with app.app_context():
 		stored = stored_permit_fields()
@@ -355,6 +373,7 @@ def populate_code_cases():
 
 	with app.app_context():
 		check_new_count("Code cases", len(code_case_objects), db.session.query(CodeCase).count())
+		were_active = unfinished_enforcement_cases()
 		db.session.query(CodeCase).delete()
 		db.session.bulk_save_objects(code_case_objects)
 		record_load("code_cases", len(code_case_objects))
@@ -366,11 +385,12 @@ def populate_code_cases():
 		    raise
 		finally:
 		    db.session.close()
+	return were_active
 
 def main():
 	try:
-		populate_code_cases()
-		populate_violations()
+		were_active = populate_code_cases()
+		populate_violations(were_active)
 	except PullError as e:
 		logging.error(f"Stopped, nothing more was replaced: {e}")
 		return 1
