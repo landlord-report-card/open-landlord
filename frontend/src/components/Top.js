@@ -120,7 +120,8 @@ export const USERS_COLUMNS = [
     {
         Header: "Grade",
         accessor: "grade",
-        sortDescFirst: true
+        sortDescFirst: true,
+        Cell: ({ value, row }) => value || (row.original.unit_count_unclear ? "Unit count unclear in city records" : "No permitted units on file")
     },    
 ]
 

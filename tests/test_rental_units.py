@@ -293,19 +293,75 @@ def test_landlord_units_and_flags(client):
     assert (rows["g1"]["unit_count"], rows["g2"]["unit_count"]) == (101, None)
 
 
-def test_units_on_parcels_not_on_the_site_stay_in_the_city_average(client):
+def evict(group, count):
+    for n in range(count):
+        db.session.add(Eviction(caseid=f"{group}-{n}", case_date=NOW - timedelta(days=30), group_id=group))
+
+
+def test_average_covers_the_landlords_with_permitted_units(client):
     add_case("elsewhere", 10, parcel="unknown", number_of_units_to_receive_rops=4)
     add_case("here", 10, number_of_units_to_receive_rops=4)
-    db.session.add(Eviction(caseid="e", case_date=NOW - timedelta(days=30), group_id="g1"))
+    evict("g1", 1)
+    evict("g2", 50)  # no permitted units
+    evict(None, 5)   # not linked to a landlord
     db.session.commit()
-    assert utils.get_city_average_stats()["mean_evictions_per_unit"] == 1 / 8
+    stats = utils.get_city_average_stats()
+    assert stats["mean_evictions_per_unit"] == 1 / 4
+    assert stats["std_dev_evictions"] is None  # only one graded landlord has evictions
+
+
+def test_no_permitted_units_means_no_grade(client):
+    add_case("here", 10, number_of_units_to_receive_rops=4)
+    evict("g2", 4)
+    db.session.commit()
+    body = get(client, "/api/landlords/g2/grades")
+    assert body["evictions_count"] == 4
+    for field in ("unit_count", "grade", "color", "evictions_per_unit", "evictions_grade", "code_violations_grade"):
+        assert body[field] is None, field
+    assert get(client, "/api/landlords/g1/grades")["grade"] == "A"
+    for direction in ("asc", "desc"):  # no grade sorts last either way
+        rows = get(client, f"/api/landlords/top/?sortBy=grade&sortDirection={direction}")["landlords"]
+        assert [r["grade"] for r in rows] == ["A", None]
+
+
+def test_a_unit_count_from_any_source_brings_the_grade_back(client, monkeypatch):
+    evict("g2", 4)
+    db.session.commit()
+    units = utils.UnitsByOwner({"g2": {**utils.NO_UNITS, "units": 100}})
+    monkeypatch.setattr(utils, "get_units_by_group", lambda: units)
+    assert get(client, "/api/landlords/g2/grades")["grade"] is not None
+    assert utils.get_city_average_stats()["mean_evictions_per_unit"] == 4 / 100
 
 
 def test_no_permitted_units_treatment_is_one_setting(client, monkeypatch):
-    for n in range(4):
-        db.session.add(Eviction(caseid=f"e{n}", case_date=NOW - timedelta(days=30), group_id="g2"))
+    evict("g2", 4)
     db.session.commit()
-    body = get(client, "/api/landlords/g2/grades")
-    assert (body["unit_count"], body["evictions_per_unit"]) == (None, 4)
     monkeypatch.setattr(constants, "UNITS_WHEN_NONE_PERMITTED", 2)
-    assert get(client, "/api/landlords/g2/grades")["evictions_per_unit"] == 2
+    body = get(client, "/api/landlords/g2/grades")
+    assert body["evictions_per_unit"] == 2
+    assert body["grade"] is not None
+
+
+def test_a_persons_count_is_used_until_the_city_issues_a_newer_permit(monkeypatch):
+    monkeypatch.setattr(constants, "UNIT_CORRECTIONS", {"p1": {"units": 223, "checked": date(2026, 11, 1)}})
+    unreadable = permit(text="see list", final="2026-06-01")
+    assert count(unreadable).units == 223
+    assert count(unreadable).source == rental_units.SOURCE_CORRECTED
+    assert count(permit(parcel="p2", text="see list")).units is None  # other parcels are untouched
+    renewed = count(unreadable, permit(final="2026-12-01", units=220, text="see list"))
+    assert (renewed.units, renewed.source) == (220, rental_units.SOURCE_CITY)
+    # An open application is not a permit, and a parcel that left the program has no units.
+    applied = permit(status="In Violation", final=None, applied="2026-12-01")
+    assert count(unreadable, applied).units == 223
+    assert count(unreadable, permit(status="No Longer Rental", final="2026-12-02")).units == 0
+
+
+def test_every_unit_correction_has_a_count_and_a_date():
+    for correction in constants.UNIT_CORRECTIONS.values():
+        assert correction["units"] > 0 and isinstance(correction["checked"], date)
+
+
+@pytest.mark.parametrize("text", ["ROP RESCINDED", "ROP IS BEING REVOKED DUE TO NO SPRINKLER"])
+def test_an_issued_permit_the_city_took_back_does_not_count(text):
+    assert count(permit(units=3, text=text)).units is None
+    assert count(permit(units=3, text=text), permit(units=2, final="2026-01-01", text="APT 1, APT 2")).units == 2
