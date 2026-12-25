@@ -88,11 +88,6 @@ export const USERS_COLUMNS = [
         accessor: "id",
     },
     {
-        Header: "Tenant Complaints",
-        accessor: "tenant_complaints_count",
-        sortDescFirst: true,
-    },
-    {
         Header: "Property Count",
         accessor: "property_count",
         sortDescFirst: true
@@ -103,17 +98,12 @@ export const USERS_COLUMNS = [
         sortDescFirst: true
     },
     {
-        Header: "Code Violations Count",
+        Header: "Code Cases (Past Year)",
         accessor: "code_violations_count",
         sortDescFirst: true
     },
     {
-        Header: "Police Incidents Count",
-        accessor: "police_incidents_count",
-        sortDescFirst: true
-    },
-    {
-        Header: "Eviction Count",
+        Header: "Eviction Filings (Past Year)",
         accessor: "eviction_count",
         sortDescFirst: true
     },    

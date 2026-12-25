@@ -50,6 +50,8 @@ export default function Footer() {
           Albany Landlord Report Card, Inc. 
         </a>
         &nbsp;All rights reserved.
+        {' '}<a className='text-dark' href='/faq'>Questions and answers</a>
+        {' · '}<a className='text-dark' href='/privacy'>Privacy</a>
       </div>
     </MDBFooter>
     </>

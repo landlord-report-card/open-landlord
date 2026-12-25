@@ -1,6 +1,6 @@
 from decimal import Decimal
 from datetime import date, datetime, timedelta
-from models import db, Landlord, Property, Alias, Eviction, CodeCase, CodeViolation, Ownership
+from models import db, Landlord, Property, Alias, Eviction, CodeCase, CodeViolation, LandlordRedirect, Ownership
 from collections import defaultdict
 from sqlalchemy.sql import func
 from sqlalchemy import and_, or_
@@ -14,12 +14,26 @@ import ownership
 import rental_units
 import utils
 import statistics
+import time
 
 
 class PaginatedResults:
     def __init__(self, items, total):
         self.items = items
         self.total = total
+
+
+_cache = {}
+
+
+def cached(name, work_out):
+    """work_out(), or its last result if this process worked it out under CACHE_SECONDS ago."""
+    if not constants.CACHE_SECONDS:
+        return work_out()
+    kept = _cache.get(name)
+    if kept is None or time.monotonic() - kept[0] >= constants.CACHE_SECONDS or kept[1] != date.today():
+        kept = _cache[name] = (time.monotonic(), date.today(), work_out())
+    return kept[2]
 
 
 def get_landlord(landlord_id):
@@ -186,9 +200,9 @@ def use_ownership_history():
 
 
 def permit_cases_query(as_of=None):
-    """The permit cases that decide unit counts: every closed permit still in date on as_of (today
-    when left out) or issued since, plus all permit cases of parcels that have ever been marked
-    No Longer Rental."""
+    """The permit cases that decide unit counts: every closed permit still in date, or in
+    the year after it ran out, on as_of (today when left out) or issued since, plus all permit
+    cases of parcels that have ever been marked No Longer Rental."""
     left_program = db.session.query(CodeCase.parcel_id)\
         .filter(CodeCase.case_type == constants.ROP_TYPE)\
         .filter(CodeCase.case_status == constants.ROP_NO_LONGER_RENTAL_STATUS)
@@ -200,12 +214,12 @@ def permit_cases_query(as_of=None):
         .filter(CodeCase.case_type == constants.ROP_TYPE)\
         .filter(or_(
             and_(CodeCase.case_status == constants.ROP_CLOSED_STATUS,
-                 CodeCase.final_date >= rental_units.permit_window_start(as_of)),
+                 CodeCase.final_date >= rental_units.permit_window_start(as_of) - timedelta(days=constants.ROP_GRACE_DAYS)),
             CodeCase.parcel_id.in_(left_program)))
 
 
 class UnitsByOwner(dict):
-    """Map each landlord group to {"units", "units_sold", "at_least", "unclear_properties"}.
+    """Map each landlord group to {"units", "units_sold", "units_expired", "at_least", "unclear_properties"}.
 
     Owners who aren't on the site have their "unlisted:" key, and parcels that aren't on the site
     are under None. city_total counts each parcel once, at its count today.
@@ -219,11 +233,12 @@ class UnitsByOwner(dict):
         if parcel.units:
             group["units"] = (group["units"] or 0) + parcel.units * share
             group["units_sold"] += parcel.units * share if sold else 0
+            group["units_expired"] += parcel.units * share if parcel.expired_on else 0
         group["at_least"] = group["at_least"] or parcel.at_least
         group["unclear_properties"] += bool(parcel.unclear_permits)
 
 
-NO_UNITS = {"units": None, "units_sold": 0, "at_least": False, "unclear_properties": 0}
+NO_UNITS = {"units": None, "units_sold": 0, "units_expired": 0, "at_least": False, "unclear_properties": 0}
 
 
 def get_units_by_group():
@@ -259,14 +274,26 @@ def get_units_by_group():
     for parcel_id, parcel_cases in cases.items():
         now = rental_units.parcel_units(parcel_cases)
         by_owner.city_total += now.units or 0
+        bought = owners_since(periods[parcel_id]) if parcel_id in periods else {}
         if parcel_id not in periods:
             by_owner.add(groups.get(parcel_id), now)
             continue
         for owner, last_day, share in owners_in_period(periods[parcel_id], window_start, today):
             sold = last_day < today
             parcel = rental_units.parcel_units_on(parcel_cases, last_day) if sold else now
+            if parcel.expired_on and bought[owner] and bought[owner] > parcel.expired_on:
+                continue  # the permit ran out under an earlier owner, so it says nothing about this one
             by_owner.add(owner, parcel, share if constants.UNITS_BY_SHARE_OF_YEAR else 1, sold)
     return by_owner
+
+
+def owners_since(periods):
+    """The first day each owner had one parcel, or None when they were there before the records."""
+    since = {}
+    for period in periods:
+        start = period.start_date.date() if period.start_date else None
+        since[period.owner_key] = min(since.get(period.owner_key, start) or date.min, start or date.min)
+    return {owner: None if start == date.min else start for owner, start in since.items()}
 
 
 def owners_in_period(periods, first_day, last_day):
@@ -296,6 +323,7 @@ def get_property_permit_info(parcel_id):
         "rop_issue_date": permit.final_date if permit else None,
         # None when a permit was issued but its count can't be read (unit_count_source "unclear").
         "unit_count": None if units.source == rental_units.SOURCE_UNCLEAR else units.units or 0,
+        "unit_count_permit_expired": units.expired_on is not None,
         "unit_count_source": units.source,
         "unit_count_at_least": units.at_least,
         "unit_count_has_unclear_permit": bool(units.unclear_permits),
@@ -466,6 +494,7 @@ def get_landlord_stats(group_id, units_by_group=None):
     return {
         "unit_count": shown_units(group["units"]),
         "unit_count_sold": shown_units(group["units_sold"]),
+        "unit_count_expired": shown_units(group["units_expired"]),
         "unit_count_at_least": group["at_least"],
         "unit_count_unclear_properties": group["unclear_properties"],
         "evictions_count": total_evictions,
@@ -528,40 +557,104 @@ def get_address_dict(parsed_address_tuple_list):
     return address_dict
 
 
+def escape_like(text):
+    """Match % and _ as typed, not as wildcards."""
+    return re.sub(r"([\\%_])", r"\\\1", text)
+
+
 def get_address_filter_criteria(search_string):
     search_string = utils.replace_ordinals(search_string)
     parsed_address_tuple_list = usaddress.parse(search_string)
     parsed_address = get_address_dict(parsed_address_tuple_list)
 
     if "AddressNumber" in parsed_address and "StreetName" in parsed_address:
-        filter_criteria = Property.house_number.ilike("{}".format(parsed_address["AddressNumber"])) & Property.address.ilike("%{}%".format(parsed_address["StreetName"]))
+        filter_criteria = Property.house_number.ilike(escape_like(parsed_address["AddressNumber"]), escape="\\") & Property.address.ilike("%{}%".format(escape_like(parsed_address["StreetName"])), escape="\\")
     elif "StreetName" in parsed_address:
-        filter_criteria = Property.address.ilike("%{}%".format(parsed_address["StreetName"]))
+        filter_criteria = Property.address.ilike("%{}%".format(escape_like(parsed_address["StreetName"])), escape="\\")
     else:
-        filter_criteria = Property.address.ilike("%{}%".format(search_string))
+        filter_criteria = Property.address.ilike("%{}%".format(escape_like(search_string)), escape="\\")
 
     return filter_criteria
 
 
 def get_landlord_filter_criteria(search_string):
-    filter_criteria = Alias.name.ilike("%{}%".format(search_string))
+    filter_criteria = Alias.name.ilike("%{}%".format(escape_like(search_string)), escape="\\")
     return filter_criteria
 
 
 def perform_search(text, max_results):
-    filter_criteria = get_address_filter_criteria(text) | get_landlord_filter_criteria(text)
+    """Properties whose address or owner matches: (the first max_results by address, how many match in all)."""
+    owned_by_match = Property.group_id.in_(db.session.query(Alias.group_id).filter(get_landlord_filter_criteria(text)))
+    matches = Property.query.filter(get_address_filter_criteria(text) | owned_by_match)
+    return matches.order_by(Property.address, Property.id).limit(max_results).all(), matches.count()
 
-    results = Property.query.filter(filter_criteria).join(Alias, Alias.group_id==Property.group_id).order_by(Property.address).limit(max_results)
-    return results
+
+def get_unsafe_unfit_cases(group_id):
+    """Past-year unsafe or unfit cases opened while this landlord owned the property, newest first."""
+    query, owner = with_case_owner(db.session.query(
+        CodeCase.case_id, CodeCase.case_number, CodeCase.case_status, CodeCase.apply_date,
+        Property.id, Property.address).select_from(CodeCase))
+    rows = query.filter(owner == group_id, CodeCase.case_type == constants.UNSAFE_UNFIT_TYPE, CodeCase.apply_date >= one_year_ago())\
+        .order_by(CodeCase.apply_date.desc(), CodeCase.case_number).all()
+    return [{"id": row.id, "address": row.address, "case_id": row.case_id, "case_number": row.case_number,
+             "case_opened": row.apply_date, "is_closed": row.case_status == "Closed"} for row in rows]
 
 
-def get_unsafe_unfit_properties(landlord_id):
-    return Property.query.filter(Property.owner_id == landlord_id).filter(Property.unsafe_unfit_count > 0).all()
+COMPANY_NAME = re.compile(
+    r"\b(LLC|L\.L\.C|INC|CORP|CORPORATION|CO|COMPANY|LP|L\.P|LLP|LTD|PARTNERS|PARTNERSHIP|ASSOC|ASSOCIATES|ASSOCIATION|REALTY|"
+    r"PROPERTIES|PROPERTY|HOLDINGS?|MANAGEMENT|MGMT|HOUSING|APARTMENTS?|BANK|CITY|COUNTY|STATE|AUTHORITY|CHURCH|"
+    r"FOUNDATION|DEVELOPMENT|ENTERPRISES?|GROUP|VENTURES?|INVESTMENTS?|RENTALS?|EQUITIES|CAPITAL|FUND)\b", re.IGNORECASE)
+
+
+def get_active_landlord_ids():
+    """Groups with something to show as a landlord: a rental permit case of any kind, units, or a past-year case."""
+    def work_out():
+        permits = db.session.query(Property.group_id).join(CodeCase, CodeCase.parcel_id == Property.parcel_id)\
+            .filter(CodeCase.case_type == constants.ROP_TYPE).distinct()
+        unsafe, owner = with_case_owner(db.session.query(CodeCase.case_id).select_from(CodeCase))
+        unsafe = unsafe.with_entities(owner).filter(
+            CodeCase.case_type == constants.UNSAFE_UNFIT_TYPE, CodeCase.apply_date >= one_year_ago()).distinct()
+        return {row[0] for query in (permits, unsafe) for row in query} | set(get_city()["units"]) \
+            | set(get_city()["evictions"]) | set(get_city()["violations"])
+    return cached("active", work_out)
+
+
+def is_private_owner(group_id, name):
+    """True for a person who owns property but shows no sign of renting it out.
+
+    Their page says "Owner", leaves out the mailing address, and asks search engines to skip it.
+    """
+    return not COMPANY_NAME.search(name or "") and group_id not in get_active_landlord_ids()
+
+
+def public_landlord(landlord):
+    """A landlord row for the API, without the mailing address of a private owner."""
+    row = landlord.as_dict()
+    row["is_private_owner"] = is_private_owner(row["group_id"], row["name"])
+    if row["is_private_owner"]:
+        row["address"] = row["location"] = None
+    return row
+
+
+def find_redirect(group_id):
+    """The landlord that an old landlord page was joined into, or None."""
+    seen = set()
+    try:
+        while group_id not in seen:
+            seen.add(group_id)
+            row = db.session.get(LandlordRedirect, group_id)
+            if row is None:
+                break
+            group_id = row.new_group_id
+    except SQLAlchemyError:
+        db.session.rollback()  # no redirect table yet
+        return None
+    return group_id if len(seen) > 1 and Landlord.query.filter_by(group_id=group_id).first() else None
 
 
 TOP_LANDLORD_SORT_KEYS = {
     "name", "address", "id", "property_count", "unit_count", "code_violations_count",
-    "eviction_count", "tenant_complaints_count", "police_incidents_count", "grade",
+    "eviction_count", "grade",
 }
 
 
@@ -570,21 +663,32 @@ def get_property_counts_by_group_id():
     return {group_id: count for group_id, count in rows}
 
 
+def get_city():
+    """The citywide figures every landlord page needs: units, evictions and code cases by landlord, and the averages."""
+    def work_out():
+        units = get_units_by_group()
+        return {"units": units, "stats": get_city_average_stats(units),
+                "evictions": dict(get_all_evictions_by_group_id()), "violations": dict(get_all_code_violations_by_group_id())}
+    return cached("city", work_out)
+
+
 def get_all_landlords_with_grades():
     """Every landlord with the counts and grade shown on the top landlords page.
 
     Counts come from one grouped query per dataset rather than one query per landlord.
     """
-    units_by_group = get_units_by_group()
-    city_stats = get_city_average_stats(units_by_group)
+    return cached("landlords", _all_landlords_with_grades)
+
+
+def _all_landlords_with_grades():
+    city = get_city()
+    units_by_group, city_stats, evictions, violations = (city[key] for key in ("units", "stats", "evictions", "violations"))
     units = unit_counts(units_by_group)
-    evictions = dict(get_all_evictions_by_group_id())
-    violations = dict(get_all_code_violations_by_group_id())
     property_counts = get_property_counts_by_group_id()
 
     landlord_list = []
     for landlord in Landlord.query.all():
-        row = landlord.as_dict()
+        row = public_landlord(landlord)
         group_id = row["group_id"]
         unit_count = units.get(group_id)
         eviction_count = evictions.get(group_id, 0)
@@ -603,8 +707,6 @@ def get_all_landlords_with_grades():
             "unit_count_unclear": unit_count is None and units_by_group.get(group_id, NO_UNITS)["unclear_properties"] > 0,
             "code_violations_count": violation_count,
             "eviction_count": eviction_count,
-            "tenant_complaints_count": None,
-            "police_incidents_count": None,
             "grade": calculate_landlord_score(stats)["grade"],
         })
         landlord_list.append(row)
@@ -622,7 +724,7 @@ def grade_sort_key(row):
 def get_ranked_landlords(sort_by, sort_direction, page_number, page_size):
     if sort_by not in TOP_LANDLORD_SORT_KEYS:
         sort_by = constants.DEFAULT_SORT_BY
-    landlord_list = get_all_landlords_with_grades()
+    landlord_list = [row for row in get_all_landlords_with_grades() if not row["is_private_owner"]]
 
     # Landlords without a value for the sort column go last in either direction.
     with_value = [row for row in landlord_list if row[sort_by] is not None]

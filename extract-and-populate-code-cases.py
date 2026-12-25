@@ -1,5 +1,8 @@
 import sys
 import constants
+import job_errors
+import rental_units
+import utils
 import requests
 import json
 import time
@@ -8,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, inspect, or_
 from sqlalchemy.exc import SQLAlchemyError
+from types import SimpleNamespace
 from models import db, CodeCase, CodeViolation, DataLoad, sync_data_load_id_sequence
 from app import app
 
@@ -21,6 +25,10 @@ MAX_TRIES = 5
 REQUEST_TIMEOUT = 120
 # A new pull must hold at least this share of the rows already loaded, or nothing is replaced.
 MIN_SHARE_OF_EXISTING = 0.95
+# The rental units counted from the new permits must be at least this share of the units counted now.
+# If the city renames or empties its unit fields, the cases all arrive but the units, and with them
+# most grades, would disappear.
+MIN_SHARE_OF_UNITS = 0.90
 # How many older permits to fetch unit fields for in one run. There are about 31,000, so
 # fetching them all takes about four runs.
 BACKFILL_PER_RUN = 10000
@@ -136,6 +144,22 @@ def check_new_count(label, new_count, existing_count):
 	logging.error(f"{label}: {existing_count} rows now, {new_count} in the new pull")
 
 
+def count_units(cases):
+	return sum(parcel.units or 0 for parcel in rental_units.units_by_parcel(cases).values())
+
+
+def check_units(new_rows):
+	"""Refuse permits that would lose more than a tenth of the city's rental units."""
+	dates = ("apply_date", "final_date")
+	new_permits = [SimpleNamespace(**dict(row, **{d: parse_api_time(row[d]) for d in dates}))
+	               for row in new_rows if row["case_type"] == constants.ROP_TYPE]
+	units_now, new_units = count_units(utils.permit_cases_query().all()), count_units(new_permits)
+	if new_units < MIN_SHARE_OF_UNITS * units_now:
+		raise PullError(f"Rental units: the new permits count {new_units} units, fewer than "
+		                f"{int(MIN_SHARE_OF_UNITS * 100)}% of the {units_now} counted now.")
+	logging.error(f"Rental units: {units_now} counted now, {new_units} with the new permits")
+
+
 def record_load(dataset, row_count):
 	"""Add a data_load row in the current transaction, so the site can show when this data was last updated."""
 	DataLoad.__table__.create(db.engine, checkfirst=True)
@@ -227,7 +251,7 @@ def get_permit_fields(code_cases, stored):
 		try:
 			permit_fields[code_case["CaseId"]] = fetch_permit_fields(code_case)
 		except PullError as e:
-			# The site doesn't use these for its counts. Leave the rest for the next run.
+			# Only those that expired in the past year count on the site, and they come first. Leave the rest for the next run.
 			logging.error(f"Stopped fetching older permits: {e}")
 			break
 	return permit_fields
@@ -321,7 +345,7 @@ def populate_violations(recently_active=()):
 		try:
 			db.session.commit()
 		except SQLAlchemyError as e:
-		    logging.error(f"Error: {e}")
+		    logging.error(f"Error: {type(e).__name__}")
 		    db.session.rollback() # Rollback the failed transaction
 		    raise
 		finally:
@@ -338,7 +362,7 @@ def populate_code_cases():
 	permit_fields = get_permit_fields(json_results, stored)
 	no_fields = dict.fromkeys(PERMIT_FIELDS.values())
 
-	code_case_objects = []
+	code_case_rows = []
 	total = len(json_results)
 	count = 0
 	for code_case in json_results:
@@ -369,18 +393,19 @@ def populate_code_cases():
 			"issue_rops": custom_fields["issue_rops"]
 		}
 
-		code_case_objects.append(CodeCase(**code_case_json))
+		code_case_rows.append(code_case_json)
 
 	with app.app_context():
-		check_new_count("Code cases", len(code_case_objects), db.session.query(CodeCase).count())
+		check_new_count("Code cases", len(code_case_rows), db.session.query(CodeCase).count())
+		check_units(code_case_rows)
 		were_active = unfinished_enforcement_cases()
 		db.session.query(CodeCase).delete()
-		db.session.bulk_save_objects(code_case_objects)
-		record_load("code_cases", len(code_case_objects))
+		db.session.bulk_save_objects([CodeCase(**row) for row in code_case_rows])
+		record_load("code_cases", len(code_case_rows))
 		try:
 			db.session.commit()
 		except SQLAlchemyError as e:
-		    logging.error(f"Error: {e}")
+		    logging.error(f"Error: {type(e).__name__}")
 		    db.session.rollback() # Rollback the failed transaction
 		    raise
 		finally:
@@ -397,5 +422,5 @@ def main():
 	return 0
 
 if __name__ == "__main__":
-	sys.exit(main())
+	sys.exit(job_errors.run(main))
 

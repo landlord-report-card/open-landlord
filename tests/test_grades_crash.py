@@ -141,9 +141,9 @@ def test_single_case_worst_grade(client, monkeypatch, worst, overall):
     assert {row["group_id"]: row["grade"] for row in top(client)["landlords"]} == {"g1": overall, **before}
 
 
-def test_single_case_holds_at_b_minus(client):
+def test_single_case_holds_at_c(client):
     add_landlords_with_one_two_and_many_cases()
-    assert grades(client, "g1")["grade"] == "B-"
+    assert grades(client, "g1")["grade"] == "C"
 
 
 def test_single_case_keeps_a_better_grade():
@@ -178,7 +178,7 @@ def top(client, query=""):
     return response.get_json()
 
 
-def test_top_landlords_default_sort(client):
+def test_top_landlords_default_sort(client, everyone_listed):
     db.session.add(Property(parcel_id="p1b", address="1B MAIN ST", group_id="g1"))
     add_eviction(2, 0)
     add_violation(3, 0)
@@ -192,7 +192,7 @@ def test_top_landlords_default_sort(client):
     assert {row["group_id"]: row["code_violations_count"] for row in body["landlords"]}["g3"] == 2
 
 
-def test_top_landlords_every_column_sorts(client):
+def test_top_landlords_every_column_sorts(client, everyone_listed):
     add_rop(1, 4)
     add_eviction(2, 0)
     db.session.commit()
@@ -204,6 +204,6 @@ def test_top_landlords_every_column_sorts(client):
             assert len(body["landlords"]) == 2
 
 
-def test_top_landlords_unknown_sort_and_paging(client):
+def test_top_landlords_unknown_sort_and_paging(client, everyone_listed):
     body = top(client, "?sortBy=nonsense&pageNumber=2&pageSize=2")
     assert len(body["landlords"]) == 1

@@ -110,10 +110,25 @@ def test_only_valid_current_permits_count():
     result = count(issued, voided)
     assert result.units == 2
     assert [c.case_number for c, _, _ in result.permits] == ["RCODE25-276386"]
-    for case in [permit(units=2, issued=False), permit("2024-12-10", units=2),
+    for case in [permit(units=2, issued=False), permit("2023-12-11", units=2),
                  permit(units=2, status="In Compliance"), permit(units=2, status="Open")]:
         assert count(case).source == "no valid permit"
     assert count(permit("2024-12-11", units=2)).units == 2
+
+
+def test_an_expired_permit_holds_for_a_year():
+    assert count(permit("2024-12-11", units=2)).expired_on is None
+    first, last = count(permit("2024-12-10", units=2)), count(permit("2023-12-12", units=2))
+    assert (first.units, first.expired_on, last.units) == (2, date(2026, 12, 10), 2)
+    # Any current permit replaces the expired ones, even one whose count can't be read.
+    assert count(permit("2024-06-01", units=9), permit("2025-06-01", units=2)).units == 2
+    # A permit the city never issued doesn't come back.
+    assert count(permit("2024-06-01", units=2, issued=False)).units is None
+
+
+def test_no_grace_after_no_longer_rental():
+    left = permit("2025-06-01", units=2, status="No Longer Rental")
+    assert not count(permit("2024-06-01", units=2), left).units
 
 
 def test_closed_permit_with_a_blank_issue_field_is_valid():
@@ -281,7 +296,7 @@ def test_property_page_no_longer_rental(client):
     assert get(client, "/api/landlords/g1/grades")["unit_count"] is None
 
 
-def test_landlord_units_and_flags(client):
+def test_landlord_units_and_flags(client, everyone_listed):
     db.session.add(Property(id=3, parcel_id="p3", address="3 MAIN ST", group_id="g1"))
     db.session.add(Property(id=4, parcel_id="p4", address="4 MAIN ST", group_id="g1"))
     add_case("a", 10, number_of_units_to_receive_rops=99)

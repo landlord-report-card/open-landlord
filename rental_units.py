@@ -16,6 +16,8 @@ The rules:
    Text the rules cannot read makes the count unclear. It is never guessed. For a few of those,
    a person's count is used instead (constants.UNIT_CORRECTIONS).
 5. The city enters 99 for "99 or more", so 99 is flagged.
+6. When the last permit runs out, the count as it stood that day holds for another year, marked
+   expired (constants.ROP_GRACE_DAYS). A property with any current permit counts only those.
 """
 import re
 from collections import defaultdict, namedtuple
@@ -46,9 +48,11 @@ class ParcelUnits:
 	at_least: True when the count includes a 99, which means "99 or more".
 	permits: the (case, units, source) that make up the count, newest first.
 	unclear_permits: valid permits that would count if their text could be read.
+	expired_on: the last day the permits were valid, when the count only holds for the year after.
 	"""
 
-	def __init__(self, units, source, at_least=False, permits=(), unclear_permits=()):
+	def __init__(self, units, source, at_least=False, permits=(), unclear_permits=(), expired_on=None):
+		self.expired_on = expired_on
 		self.units = units
 		self.source = source
 		self.at_least = at_least
@@ -393,9 +397,24 @@ def _corrected_units(cases, today):
 	"""A person's count for this parcel, or None when there is none or the city has issued a newer permit."""
 	correction = next((constants.UNIT_CORRECTIONS[c.parcel_id] for c in cases
 	                   if getattr(c, "parcel_id", None) in constants.UNIT_CORRECTIONS), None)
-	if not correction or any(is_current_valid_permit(c, today) and _as_date(c.final_date) > correction["checked"] for c in cases):
+	if not correction or (today or date.today()) > correction.get("until", date.max):
+		return None
+	if any(is_current_valid_permit(c, today) and _as_date(c.final_date) > correction["checked"]
+	       and permit_units(c).units is not None for c in cases):
 		return None
 	return ParcelUnits(correction["units"], SOURCE_CORRECTED)
+
+
+def _units_when_expired(cases, today):
+	"""The count on the last day the parcel had a valid permit, if that was within ROP_GRACE_DAYS."""
+	today = today or date.today()
+	ended = [_as_date(c.final_date) + timedelta(days=constants.ROP_VALID_DAYS) for c in cases if is_closed_permit(c)]
+	for last_day in sorted({day for day in ended if day < today and (today - day).days <= constants.ROP_GRACE_DAYS}, reverse=True):
+		then = _count_parcel(cases, last_day)
+		if then.source != SOURCE_NO_PERMIT:
+			then.expired_on = last_day
+			return then
+	return None
 
 
 def parcel_units(cases, today=None):
@@ -405,6 +424,12 @@ def parcel_units(cases, today=None):
 	corrected = _corrected_units(cases, today)
 	if corrected:
 		return corrected
+	counted = _count_parcel(cases, today)
+	return counted if counted.source != SOURCE_NO_PERMIT else _units_when_expired(cases, today) or counted
+
+
+def _count_parcel(cases, today):
+	"""Count the permits that are valid on one day."""
 	buildings = defaultdict(list)
 	for case in cases:
 		if is_current_valid_permit(case, today):

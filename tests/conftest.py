@@ -12,6 +12,19 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _no_cache(monkeypatch):
+	import constants
+	monkeypatch.setattr(constants, "CACHE_SECONDS", 0)
+
+
+@pytest.fixture
+def everyone_listed(monkeypatch):
+	"""List owners on /top who show no sign of renting out, for tests about counts or sorting."""
+	import utils
+	monkeypatch.setattr(utils, "is_private_owner", lambda group_id, name: False)
+
+
+@pytest.fixture(autouse=True)
 def _only_sqlite():
 	from app import app
 	from models import db
