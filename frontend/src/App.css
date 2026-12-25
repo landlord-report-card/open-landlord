@@ -316,11 +316,11 @@ body > #root > div {
   white-space: nowrap;
 }
 
-.case-table .case-issued {
+.case-table .case-opened {
   width: 24%;
 }
 
-.case-table.with-address .case-issued {
+.case-table.with-address .case-opened {
   width: 17%;
 }
 
@@ -372,5 +372,5 @@ body > #root > div {
   .case-table td.case-status { grid-column: 2; order: 1; }
   .case-table td.case-description { order: 2; }
   .case-table td.case-code { order: 3; }
-  .case-table td.case-issued, .case-table.with-address td.case-issued { order: 4; width: auto; }
+  .case-table td.case-opened, .case-table.with-address td.case-opened { order: 4; width: auto; }
 }
