@@ -340,3 +340,28 @@ def test_no_permitted_units_treatment_is_one_setting(client, monkeypatch):
     body = get(client, "/api/landlords/g2/grades")
     assert body["evictions_per_unit"] == 2
     assert body["grade"] is not None
+
+
+def test_a_persons_count_is_used_until_the_city_issues_a_newer_permit(monkeypatch):
+    monkeypatch.setattr(constants, "UNIT_CORRECTIONS", {"p1": {"units": 223, "checked": date(2026, 11, 1)}})
+    unreadable = permit(text="see list", final="2026-06-01")
+    assert count(unreadable).units == 223
+    assert count(unreadable).source == rental_units.SOURCE_CORRECTED
+    assert count(permit(parcel="p2", text="see list")).units is None  # other parcels are untouched
+    renewed = count(unreadable, permit(final="2026-12-01", units=220, text="see list"))
+    assert (renewed.units, renewed.source) == (220, rental_units.SOURCE_CITY)
+    # An open application is not a permit, and a parcel that left the program has no units.
+    applied = permit(status="In Violation", final=None, applied="2026-12-01")
+    assert count(unreadable, applied).units == 223
+    assert count(unreadable, permit(status="No Longer Rental", final="2026-12-02")).units == 0
+
+
+def test_every_unit_correction_has_a_count_and_a_date():
+    for correction in constants.UNIT_CORRECTIONS.values():
+        assert correction["units"] > 0 and isinstance(correction["checked"], date)
+
+
+@pytest.mark.parametrize("text", ["ROP RESCINDED", "ROP IS BEING REVOKED DUE TO NO SPRINKLER"])
+def test_an_issued_permit_the_city_took_back_does_not_count(text):
+    assert count(permit(units=3, text=text)).units is None
+    assert count(permit(units=3, text=text), permit(units=2, final="2026-01-01", text="APT 1, APT 2")).units == 2

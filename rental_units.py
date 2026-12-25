@@ -13,7 +13,8 @@ The rules:
 3. A property whose latest case is No Longer Rental has 0 units.
 4. The city's own number is used when there is one. When it is blank, the units named in
    the "units to receive an ROP" text are counted, capped at the units in the building.
-   Text the rules cannot read makes the count unclear. It is never guessed.
+   Text the rules cannot read makes the count unclear. It is never guessed. For a few of those,
+   a person's count is used instead (constants.UNIT_CORRECTIONS).
 5. The city enters 99 for "99 or more", so 99 is flagged.
 """
 import re
@@ -27,6 +28,7 @@ import constants
 SOURCE_CITY = "city"                          # the city's own number
 SOURCE_UNIT_LIST = "unit list"                # counted from the text naming the units
 SOURCE_MIXED = "city and unit list"           # several permits, some of each
+SOURCE_CORRECTED = "checked by hand"          # constants.UNIT_CORRECTIONS
 SOURCE_UNCLEAR = "unclear"                    # a permit was issued, but its count can't be read
 SOURCE_NO_LONGER_RENTAL = "no longer rental"  # the property left the rental program
 SOURCE_NO_PERMIT = "no valid permit"
@@ -280,6 +282,10 @@ NOT_VALID = re.compile(
 	r"NO CURRENT OWNER", re.IGNORECASE)
 
 
+# A permit can stay marked issued after the city takes it back.
+TAKEN_BACK = re.compile(r"RESCINDED|REVOKED", re.IGNORECASE)
+
+
 def _as_date(value):
 	return value.date() if isinstance(value, datetime) else value
 
@@ -295,10 +301,10 @@ def is_closed_permit(case):
 
 def city_ruled_out(case):
 	"""True when the city says the permit doesn't count: "issue ROPs" is no, or it is blank and
-	the text says why ("VOID", "duplicate case", "owner occupied")."""
+	the text says why ("VOID", "duplicate case", "owner occupied"), or it took an issued one back."""
 	if case.issue_rops is None:
 		return bool(NOT_VALID.search(case.units_to_receive_an_rop or ""))
-	return not case.issue_rops
+	return not case.issue_rops or bool(TAKEN_BACK.search(case.units_to_receive_an_rop or ""))
 
 
 def is_current_valid_permit(case, today=None):
@@ -383,10 +389,22 @@ def left_rental_program(cases):
 	return latest.case_status == constants.ROP_NO_LONGER_RENTAL_STATUS
 
 
+def _corrected_units(cases, today):
+	"""A person's count for this parcel, or None when there is none or the city has issued a newer permit."""
+	correction = next((constants.UNIT_CORRECTIONS[c.parcel_id] for c in cases
+	                   if getattr(c, "parcel_id", None) in constants.UNIT_CORRECTIONS), None)
+	if not correction or any(is_current_valid_permit(c, today) and _as_date(c.final_date) > correction["checked"] for c in cases):
+		return None
+	return ParcelUnits(correction["units"], SOURCE_CORRECTED)
+
+
 def parcel_units(cases, today=None):
 	"""Count one parcel's units from its permit cases. Other cases in the list are ignored."""
 	if left_rental_program(cases):
 		return ParcelUnits(0, SOURCE_NO_LONGER_RENTAL)
+	corrected = _corrected_units(cases, today)
+	if corrected:
+		return corrected
 	buildings = defaultdict(list)
 	for case in cases:
 		if is_current_valid_permit(case, today):
