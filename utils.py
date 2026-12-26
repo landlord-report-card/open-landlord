@@ -219,7 +219,9 @@ def permit_cases_query(as_of=None):
 
 
 class UnitsByOwner(dict):
-    """Map each landlord group to {"units", "units_sold", "units_expired", "at_least", "unclear_properties"}.
+    """Map each landlord group to {"units", "units_sold", "units_expired", "at_least", "unclear_properties", "source"}.
+
+    source is None when the units come from city permits.
 
     Owners who aren't on the site have their "unlisted:" key, and parcels that aren't on the site
     are under None. city_total counts each parcel once, at its count today.
@@ -238,7 +240,16 @@ class UnitsByOwner(dict):
         group["unclear_properties"] += bool(parcel.unclear_permits)
 
 
-NO_UNITS = {"units": None, "units_sold": 0, "units_expired": 0, "at_least": False, "unclear_properties": 0}
+    def use_other_sources(self):
+        """Give landlords in UNITS_FROM_OTHER_SOURCES that count, in place of any from permits."""
+        listed = constants.UNITS_FROM_OTHER_SOURCES
+        on_site = db.session.query(Landlord.group_id).filter(Landlord.group_id.in_(list(listed))).distinct()
+        for group_id, in on_site:
+            self.city_total += listed[group_id]["units"] - (self.get(group_id, NO_UNITS)["units"] or 0)
+            self[group_id] = {**NO_UNITS, "units": listed[group_id]["units"], "source": listed[group_id]["source"]}
+
+
+NO_UNITS = {"units": None, "units_sold": 0, "units_expired": 0, "at_least": False, "unclear_properties": 0, "source": None}
 
 
 def get_units_by_group():
@@ -256,6 +267,7 @@ def get_units_by_group():
         for parcel_id, parcel in by_parcel.items():
             by_owner.add(groups.get(parcel_id), parcel)
             by_owner.city_total += parcel.units or 0
+        by_owner.use_other_sources()
         return by_owner
 
     today, window_start = date.today(), one_year_ago()
@@ -284,6 +296,7 @@ def get_units_by_group():
             if parcel.expired_on and bought[owner] and bought[owner] > parcel.expired_on:
                 continue  # the permit ran out under an earlier owner, so it says nothing about this one
             by_owner.add(owner, parcel, share if constants.UNITS_BY_SHARE_OF_YEAR else 1, sold)
+    by_owner.use_other_sources()
     return by_owner
 
 
@@ -498,6 +511,7 @@ def get_landlord_stats(group_id, units_by_group=None):
         "unit_count_expired": shown_units(group["units_expired"]),
         "unit_count_at_least": group["at_least"],
         "unit_count_unclear_properties": group["unclear_properties"],
+        "unit_count_source": group["source"],
         "evictions_count": total_evictions,
         "code_violations_count": total_code_violations,
         "evictions_per_unit": per_unit(total_evictions, group["units"]),

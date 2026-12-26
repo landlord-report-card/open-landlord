@@ -19,7 +19,7 @@ export default function About () {
             <p>No cases is an A. A rate around the city average is a C. Rates well above the average get a D or an F.</p>
             <p>One case in the past year can lower a landlord to a C overall, but no further. Two or more count in full.</p>
             <p>A case counts for whoever owned the property when it was opened, so a new owner doesn’t inherit the last owner’s cases.</p>
-            <p>A landlord is graded only when a city rental permit shows how many units they rent. If a permit runs out, its unit count still holds for 12 months, marked “permit expired”. The others show “No permitted units on file” with their case counts, and are left out of the averages.</p>
+            <p>A landlord is graded only when a city rental permit shows how many units they rent. If a permit runs out, its unit count still holds for 12 months, marked “permit expired”. The others show “No permitted units on file” with their case counts, and are left out of the averages. The Albany Housing Authority has almost no city permits, so its units come from its own documents and federal housing records.</p>
             <p>Eviction filings are counted by court date. A filing means a landlord took a case to court. It doesn’t mean the tenant was evicted.</p>
 
             <p><strong>Contact Us</strong></p>

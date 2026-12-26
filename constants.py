@@ -72,10 +72,20 @@ UNIT_CORRECTIONS = {
     "65.16-3-16.1": {"units": 81, "checked": date(2026, 12, 25)},  # 425 N Pearl St
 }
 
-# Landlords with no permitted units on file get no grade, and stay out of the averages and spread
-# that others are graded against (David, December 24, 2026). Some do have rental units, such as the
-# Housing Authority. Once utils.get_units_by_group finds a count for them, from any source, they are
-# graded like everyone else. A number here instead of None grades them as if they had that many units.
+# Total rental units of landlords who have no city permits to count, by landlord group (David,
+# December 25, 2026). It replaces whatever the permits say, so nothing is counted twice. "source" is
+# shown on the landlord's page. Recheck the count once a year.
+UNITS_FROM_OTHER_SOURCES = {
+    # Albany Housing Authority with its partnership buildings: 1,640 units checked against HUD's public
+    # housing and tax credit files, 569 from the authority's own documents. Lincoln Square is vacant, so 0.
+    # Any count from about 1,275 to 3,200 gives the same letter.
+    "08af857e-9c96-47ec-9307-0f875d088f39": {
+        "units": 2209, "checked": date(2026, 12, 25), "source": "Housing Authority and federal housing records"},
+}
+
+# Landlords with no units on file get no grade, and stay out of the averages and spread that others
+# are graded against (David, December 24, 2026). Once utils.get_units_by_group finds a count for them,
+# from any source, they are graded like everyone else. A number here instead of None grades them as if they had that many units.
 UNITS_WHEN_NONE_PERMITTED = None
 
 # The worst grade that a landlord's only case in the past year (evictions and code violations
