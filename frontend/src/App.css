@@ -298,7 +298,19 @@ body > #root > div {
 
 /* Code violations on the landlord and property pages */
 
+/* Change this one number to split the landlord page differently. The map and violations get the rest. */
+.landlord-columns {
+  --properties-width: 33.333%;
+}
+
+@media (min-width: 576px) {
+  .landlord-columns > .landlord-properties {
+    flex: 0 0 var(--properties-width);
+  }
+}
+
 .case-list {
+  container-type: inline-size;
   max-width: none;
   --bs-card-spacer-x: 1rem;
   --bs-card-spacer-y: 1rem;
@@ -348,8 +360,40 @@ body > #root > div {
   color: #664d03;
 }
 
-/* On phones and small tablets each case is a block instead of a table row. */
-@media (max-width: 991px) {
+.case-date-label {
+  display: none;
+}
+
+/* Beside the properties, the table has less room, so its text is smaller and wraps between words. */
+@container (max-width: 900px) {
+  .case-table {
+    font-size: .875rem;
+  }
+  .case-table td, .case-table th {
+    overflow-wrap: break-word;
+  }
+  .case-table .case-number, .case-table .case-status {
+    white-space: normal;
+  }
+  .case-table .case-opened, .case-table.with-address .case-opened {
+    width: auto;
+  }
+  .case-tag {
+    font-size: .8125rem;
+  }
+}
+
+/* Where the list is narrow, each case is a block instead of a table row. */
+@container (max-width: 700px) {
+  .case-date-label {
+    display: inline;
+  }
+  .case-table {
+    font-size: 1rem;
+  }
+  .case-table td {
+    overflow-wrap: anywhere;
+  }
   .case-table, .case-table tbody {
     display: block;
   }

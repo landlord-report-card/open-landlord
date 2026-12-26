@@ -26,6 +26,11 @@ function formatCited(date) {
   return formatDate(date, "America/New_York");
 }
 
+// Some addresses are stored twice over, as "123 N LAKE AVE - 123 N Lake Ave, Albany, NY, 12206".
+function streetAddress(address) {
+  return address.split(" - ").pop().replace(/, Albany\b.*$/i, "");
+}
+
 function CaseTag({ show, className, children }) {
   if (!show) return null;
   return <div><span className={"case-tag " + className}>{children}</span></div>;
@@ -55,7 +60,7 @@ function ViolationsTable({ violations, showAddress, limit }) {
           <tr key={v.code_violation_id}>
             {showAddress && (
               <td className="case-address">
-                <a href={"/property/" + v.property_id}>{v.address}</a>
+                <a href={"/property/" + v.property_id}>{streetAddress(v.address)}</a>
                 <CaseTag show={v.since_sold} className="case-tag-owner">Since sold</CaseTag>
               </td>
             )}
@@ -72,12 +77,12 @@ function ViolationsTable({ violations, showAddress, limit }) {
             <td className="case-description">{v.code_description}</td>
             <td className={"case-status" + (UNFIXED_STATUSES.includes(v.status) ? " text-danger" : "")}>{v.status}</td>
             <td className="case-opened">
-              <span className="d-lg-none">Case opened </span>{formatCaseOpened(v.case_opened)}
+              <span className="case-date-label">Case opened </span>{formatCaseOpened(v.case_opened)}
               <CaseTag show={v.previous_owner} className="case-tag-owner">Previous owner</CaseTag>
               <CaseTag show={v.ownership_changed} className="case-tag-changed">Ownership changed around this time</CaseTag>
             </td>
             <td className="case-cited">
-              {v.cited && <><span className="d-lg-none">Cited </span>{formatCited(v.cited)}</>}
+              {v.cited && <><span className="case-date-label">Cited </span>{formatCited(v.cited)}</>}
             </td>
           </tr>
         ))}

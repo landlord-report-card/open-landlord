@@ -228,7 +228,7 @@ function PropertiesList(props) {
 
 function PropertyList(props) {
     return (
-        <Col sm>
+        <Col sm className={props.className}>
           <h5>Properties Owned By or Associated with {props.landlord.name}:</h5>
           <ul className="list-group">
           <PropertiesList properties={props.properties} />
@@ -327,22 +327,22 @@ export default function Landlord () {
              <br/>
 
             <Container className="container font-typewriter">
-              <Row>
-                <PropertyList properties={properties} landlord={landlord} />
+              <Row className="landlord-columns">
+                <PropertyList className="landlord-properties" properties={properties} landlord={landlord} />
                 <Col sm>
                   <MapWidget properties={properties} />
+                  <CodeViolations
+                    url={`/api/landlords/${id}/code_violations`}
+                    hasHistory={landlord.has_ownership_history}
+                    showAddress
+                    note="Cases opened while this landlord owned the property, including properties they have since sold."
+                    olderNote="These do not count toward the grade."
+                    none={landlord.code_violations_count > 0
+                      ? "The city opened code cases in the past year but listed no violations in them."
+                      : "No code violations in the past year."}
+                  />
                 </Col>
               </Row>
-              <CodeViolations
-                url={`/api/landlords/${id}/code_violations`}
-                hasHistory={landlord.has_ownership_history}
-                showAddress
-                note="Cases opened while this landlord owned the property, including properties they have since sold."
-                olderNote="These do not count toward the grade."
-                none={landlord.code_violations_count > 0
-                  ? "The city opened code cases in the past year but listed no violations in them."
-                  : "No code violations in the past year."}
-              />
               <CorrectPage name={landlord.name} />
             </Container>
         </>
