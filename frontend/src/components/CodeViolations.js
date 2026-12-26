@@ -1,6 +1,7 @@
 import axios from "axios"
 import React from "react"
 import Card from 'react-bootstrap/Card';
+import { streetAddress } from '../address';
 
 const NOTICES = ["* Initial Notice *", "** Final Notice **"];
 const OLDEST_YEAR = 2017;
@@ -24,11 +25,6 @@ function formatCaseOpened(date) {
 // Citation dates really are in UTC, so an evening one falls on the next day unless converted.
 function formatCited(date) {
   return formatDate(date, "America/New_York");
-}
-
-// Some addresses are stored twice over, as "123 N LAKE AVE - 123 N Lake Ave, Albany, NY, 12206".
-function streetAddress(address) {
-  return address.split(" - ").pop().replace(/, Albany\b.*$/i, "");
 }
 
 function CaseTag({ show, className, children }) {

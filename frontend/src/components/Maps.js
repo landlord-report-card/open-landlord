@@ -1,4 +1,5 @@
 import { MapContainer, TileLayer, Popup, Marker } from 'react-leaflet'
+import { streetAddress } from '../address';
 
 
 function MapMarkers(props) {
@@ -12,7 +13,7 @@ function MapMarkers(props) {
             ]}
             >
             <Popup>
-                <a href={"/property/" + id}>{address}</a>
+                <a href={"/property/" + id}>{streetAddress(address)}</a>
             </Popup>
           </Marker>
           ))}

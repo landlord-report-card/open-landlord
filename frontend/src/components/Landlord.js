@@ -9,6 +9,7 @@ import Card from 'react-bootstrap/Card';
 import Col from 'react-bootstrap/Col';
 import Container from 'react-bootstrap/Container';
 import Row from 'react-bootstrap/Row';
+import { streetAddress } from '../address';
 import CodeViolations from './CodeViolations';
 import CorrectPage from './CorrectPage';
 import LoadError from './LoadError';
@@ -72,7 +73,7 @@ function UnsafeUnfitProperties(props) {
         <>
           {props.unsafeUnfit.map(({address, id, case_id, case_number, is_closed}) => (
             <li className="list-group-item" key={case_id}>
-              <a href={"/property/" + id}>{address}</a>, case{' '}
+              <a href={"/property/" + id}>{streetAddress(address)}</a>, case{' '}
               <a target="_blank" rel="noreferrer" href={"https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/code/" + case_id}>{case_number}</a>
               {is_closed ? " (closed by the city)" : " (still open)"}
             </li>
@@ -219,7 +220,7 @@ function PropertiesList(props) {
     return (
         <>
           {props.properties.map(({address, id}) => (
-            <li className="list-group-item" key={id}><a href={"/property/" + id}>{address}</a></li>
+            <li className="list-group-item" key={id}><a href={"/property/" + id}>{streetAddress(address)}</a></li>
           ))}
         </>
     )
