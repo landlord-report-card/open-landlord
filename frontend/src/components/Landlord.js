@@ -10,6 +10,7 @@ import Col from 'react-bootstrap/Col';
 import Container from 'react-bootstrap/Container';
 import Row from 'react-bootstrap/Row';
 import { streetAddress } from '../address';
+import { getColorClassName } from '../grades';
 import CodeViolations from './CodeViolations';
 import CorrectPage from './CorrectPage';
 import LoadError from './LoadError';
@@ -51,20 +52,6 @@ function getLandlordSize(size) {
 function getNoGradeReason(landlord) {
     if (landlord.unit_count_unclear_properties > 0) return "Unit count unclear in city records";
     return "No permitted units on file";
-}
-
-
-function getColorClassName(grade) {
-    const baseGrade = grade.charAt(0)
-    switch(baseGrade) {
-        case "C":
-        case "D":
-            return "yellow-grade";
-        case "F":
-            return "red-grade";
-        default:
-            return "green-grade";
-    } 
 }
 
 

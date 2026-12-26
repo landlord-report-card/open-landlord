@@ -249,6 +249,11 @@ h5.warning {
   font-family: 'Courier', monospace;
 }
 
+#property-card .owner-grade {
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
 .property-info {
     padding-left: 1rem;
     padding-right: 1rem;

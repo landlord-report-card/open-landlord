@@ -8,6 +8,7 @@ import Row from 'react-bootstrap/Row';
 import { Accordion } from "react-bootstrap";
 import Alert from 'react-bootstrap/Alert';
 import { fullAddress } from '../address';
+import { getColorClassName } from '../grades';
 import CodeViolations from './CodeViolations';
 import CorrectPage from './CorrectPage';
 import LoadError from './LoadError';
@@ -93,10 +94,19 @@ function unitCountText(property) {
         + (property.unit_count_permit_expired ? ' (permit expired)' : '');
 }
 
+// Homeowners aren't graded, and neither are landlords with no units on file.
+function OwnerGrade({ owner }) {
+    if (owner.is_private_owner || !owner.grade) return null;
+    return (
+        <span className="owner-grade"> Grade: <span className={getColorClassName(owner.grade)}>{owner.grade}</span></span>
+    )
+}
+
 function PropertyInfo(props) {
     return (
         <>
-          <span>Owner: </span> &nbsp;<a href={"/landlord/" + props.property.group_id}>{props.property.owner.name}</a><br />
+          <span>Owner: </span> &nbsp;<a href={"/landlord/" + props.property.group_id}>{props.property.owner.name}</a>
+          <OwnerGrade owner={props.property.owner}/><br />
           <span>Has Active Residential Occupancy Permit (ROP): </span>
           {props.property.has_rop ? 'Yes' : props.property.is_public_housing ? 'Not required' : 'No'}
           <br />
@@ -149,7 +159,7 @@ export default function Property () {
         const propertyResponse = response.data;
         document.title = fullAddress(propertyResponse.address);
 
-        return axios.get("/api/landlords/" + response.data.group_id).then((response2) => {
+        return axios.get("/api/landlords/" + response.data.group_id + "/grades").then((response2) => {
           propertyResponse["owner"] = response2.data;
           setProperty(propertyResponse);
         });
