@@ -360,6 +360,9 @@ def test_a_count_from_other_sources_replaces_the_permits(client, monkeypatch):
     assert (body["unit_count"], body["unit_count_source"], body["evictions_per_unit"]) == (100, "federal records", 4 / 100)
     assert body["grade"] is not None
     assert get(client, "/api/landlords/g2/grades")["unit_count_source"] is None
+    assert get(client, "/api/properties/1")["is_public_housing"] is False
+    constants.UNITS_FROM_OTHER_SOURCES["g1"]["public_housing"] = True
+    assert get(client, "/api/properties/1")["is_public_housing"] is True
     units = utils.get_units_by_group()
     assert "not on the site" not in units and units.city_total == 100  # the permit's 4 aren't added
     assert utils.get_city_average_stats()["mean_evictions_per_unit"] == 4 / 100

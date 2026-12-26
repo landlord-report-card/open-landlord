@@ -36,9 +36,31 @@ function PropertyUnsafeUnfitWarning(props) {
 }
 
 
+// Public housing may not need a rental permit, so this doesn't tell renters to ask for one or report it.
+function PublicHousingBox() {
+    return (
+        <details className="rent-here font-typewriter">
+          <summary>
+            <span>
+              <span className="rent-here-title font-handwritten">Do you rent here?</span>
+              This building belongs to the Albany Housing Authority or one of its partners. See where to get help.
+            </span>
+          </summary>
+          <div className="rent-here-steps">
+            <ul>
+              <li><strong>Repairs or safety problems:</strong> contact the Housing Authority first, then Code Enforcement, <a href="tel:+15184345995">518-434-5995</a>.</li>
+              <li><strong>Get free help</strong> from United Tenants of Albany: <a href="tel:+15184368997">518-436-8997</a>, ext. 3. Talk to them before you stop paying rent.</li>
+            </ul>
+            <p className="mb-0">We rarely find city rental permits for these buildings. Public housing may not need one.</p>
+          </div>
+        </details>
+    )
+}
+
 // What a renter can do about a missing or expired rental permit. Closed until clicked.
 function RentHereBox({ property }) {
     if (property.has_rop) return null;
+    if (property.is_public_housing) return <PublicHousingBox />;
     // The date has no time, so read it as UTC to keep the day.
     const expired = property.rop_expired_on && new Date(property.rop_expired_on).toLocaleDateString('en-US',
         { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -65,6 +87,7 @@ function RentHereBox({ property }) {
 
 function unitCountText(property) {
     if (property.unit_count === null) return 'Unclear in city records';
+    if (property.is_public_housing && !property.unit_count) return 'Not in city permit records';
     return property.unit_count + (property.unit_count_at_least ? ' or more' : '')
         + (property.unit_count_permit_expired ? ' (permit expired)' : '');
 }
@@ -74,7 +97,7 @@ function PropertyInfo(props) {
         <>
           <span>Owner: </span> &nbsp;<a href={"/landlord/" + props.property.group_id}>{props.property.owner.name}</a><br />
           <span>Has Active Residential Occupancy Permit (ROP): </span>
-          {props.property.has_rop ? 'Yes' : 'No'}
+          {props.property.has_rop ? 'Yes' : props.property.is_public_housing ? 'None found, may not be needed' : 'No'}
           <br />
 
           {props.property.rop_case_id && (

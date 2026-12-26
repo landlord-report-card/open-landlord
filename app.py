@@ -303,6 +303,8 @@ def get_property(id):
     one_year_ago = date.today() - timedelta(days=365)
 
     property_obj.update(utils.get_property_permit_info(property_obj["parcel_id"]))
+    property_obj["is_public_housing"] = bool(
+        constants.UNITS_FROM_OTHER_SOURCES.get(property_obj["group_id"], {}).get("public_housing"))
 
     # Unsafe / Unfit Case
     unsafe_unfit = CodeCase.query.filter(
