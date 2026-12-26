@@ -46,6 +46,27 @@ class CodeCase(db.Model):
     units_to_receive_an_rop = db.Column(db.String())
     issue_rops = db.Column(db.Boolean)
 
+class Ownership(db.Model):
+    """Who owned each parcel, and when. Loaded by populate_ownership.py.
+
+    start_date is empty when the owner was there before the records begin. until_date is the day
+    the next owner took over, and is empty for the current owner.
+    """
+    __tablename__ = "ownership"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    parcel_id = db.Column(db.String(80), nullable=False, index=True)
+    owner_name = db.Column(db.String(256))
+    # The landlord group, or "unlisted:" and the name for an owner who isn't on the site.
+    owner_key = db.Column(db.String(256), nullable=False, index=True)
+    start_date = db.Column(db.DateTime())
+    until_date = db.Column(db.DateTime())
+    # The range the change falls in when its exact date isn't known.
+    start_earliest = db.Column(db.DateTime())
+    start_latest = db.Column(db.DateTime())
+    # The change to this owner may be the last owner under a new name. A person decides.
+    possible_rename = db.Column(db.Boolean)
+
+
 class CodeViolation(db.Model):
     __tablename__ = "codeviolation"
     code_violation_id  = db.Column(db.String(80), primary_key=True)

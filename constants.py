@@ -1,3 +1,5 @@
+from datetime import date
+
 DEFAULT_PAGE_SIZE = 50
 DEFAULT_PAGE_NUMBER = 1
 DEFAULT_SORT_BY = "property_count"
@@ -47,6 +49,37 @@ ADD_PERMITS_FOR_OTHER_UNITS = True
 # are one building filed twice.
 SAME_BUILDING_MIN_UNITS = 20
 
-# Landlords with no permitted units are graded as if they had this many units. How to grade
-# them is still to be decided, so this keeps the site's behavior in one place.
-UNITS_WHEN_NONE_PERMITTED = 1
+# Unit counts a person read from the city's permit site because the rules can't read them, by parcel
+# (David approved these December 25, 2026). Each holds until the city issues a permit after "checked".
+UNIT_CORRECTIONS = {
+    # Permit RCODE24-268684 lists 223 units by address. It ran out December 3, 2026, and the renewal,
+    # RCODE26-291079, is open with violations. The permits still on file are old ones with no unit list.
+    "64.27-2-45": {"units": 223, "checked": date(2026, 12, 25)},  # 107 Lincoln Ave, DV Apartments
+    "64.28-1-18": {"units": 9, "checked": date(2026, 12, 25)},  # 718 Central Ave, RCODE25-271788
+    "65.37-2-8": {"units": 4, "checked": date(2026, 12, 25)},  # 523 Central Ave, RCODE25-275035
+    # Four permits under slightly different addresses add up to 86, but the building has 81 units.
+    "65.16-3-16.1": {"units": 81, "checked": date(2026, 12, 25)},  # 425 N Pearl St
+}
+
+# Landlords with no permitted units on file get no grade, and stay out of the averages and spread
+# that others are graded against (David, December 24, 2026). Some do have rental units, such as the
+# Housing Authority. Once utils.get_units_by_group finds a count for them, from any source, they are
+# graded like everyone else. A number here instead of None grades them as if they had that many units.
+UNITS_WHEN_NONE_PERMITTED = None
+
+# The worst grade that a landlord's only case in the past year (evictions and code violations
+# together) can get. GRADE_C holds the landlord at a B- overall (David, December 24, 2026). GRADE_A
+# ignores the case, for an A overall. None counts it in full. The averages count every case either way.
+SINGLE_CASE_WORST_GRADE = GRADE_C
+
+# Count code cases and rental units for whoever owned the property at the time, from the
+# ownership table. False, or an empty table, counts them all for the owner on the site.
+GRADE_BY_OWNER_AT_THE_TIME = True
+# An owner's units are those of every property they owned in the past year, the same period
+# their cases are counted over. True counts a property owned for part of the year as that
+# share of its units. False counts all of its units.
+UNITS_BY_SHARE_OF_YEAR = False
+# The date the site's own owner list (property and landlord tables) best agrees with. Used when
+# none of a property's owner names match the landlord the site lists. Update it when the owner
+# data is refreshed.
+SITE_OWNERS_AS_OF = date(2025, 3, 1)
