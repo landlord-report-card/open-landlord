@@ -9,6 +9,7 @@ import {
 } from '@table-library/react-table-library/table';
 import React from 'react';
 import axios from "axios"
+import { fullAddress } from '../address';
 
 
 
@@ -74,7 +75,7 @@ export default function Search() {
               <Body>
                 {tableList.map((item) => (
                   <Row key={item.id} item={item}>
-                    <Cell>{item.address}</Cell>
+                    <Cell>{fullAddress(item.address)}</Cell>
                     <Cell><a href={"/landlord/" + item.group_id}>{item.landlord?.name}</a></Cell>
                     <Cell>{item.landlord?.aliases}</Cell>
                   </Row>

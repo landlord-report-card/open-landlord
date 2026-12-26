@@ -7,6 +7,7 @@ import Container from 'react-bootstrap/Container';
 import Row from 'react-bootstrap/Row';
 import { Accordion } from "react-bootstrap";
 import Alert from 'react-bootstrap/Alert';
+import { fullAddress } from '../address';
 import CodeViolations from './CodeViolations';
 import CorrectPage from './CorrectPage';
 import LoadError from './LoadError';
@@ -146,7 +147,7 @@ export default function Property () {
     React.useEffect(() => {
       axios.get("/api/properties/" + id).then((response) => {
         const propertyResponse = response.data;
-        document.title = propertyResponse.address;
+        document.title = fullAddress(propertyResponse.address);
 
         return axios.get("/api/landlords/" + response.data.group_id).then((response2) => {
           propertyResponse["owner"] = response2.data;
@@ -172,7 +173,7 @@ return (
                 <Row className="title-row text-center">
                   <Col sm>
                     <span className="property-label">Property Address</span><br />
-                    <span className="property-address font-handwritten">{property.address}</span>
+                    <span className="property-address font-handwritten">{fullAddress(property.address)}</span>
                   </Col>
                 </Row>
                 <div className="card-lines property-info">
@@ -206,7 +207,7 @@ return (
           olderNote="Cases since 2017, when our ownership records start."
           none={`No code violations at other properties of ${property.owner.name} in the past year.`}
         />
-        <CorrectPage name={property.address} />
+        <CorrectPage name={fullAddress(property.address)} />
       </Container>
     </>
   );

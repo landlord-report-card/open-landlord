@@ -52,6 +52,14 @@ def test_reads_tolemi_export(tmp_path):
     assert po.owner_occupied(parcel) == "Yes"
 
 
+def test_keeps_the_unit_number_and_matches_on_the_first_half():
+    row = {"Parcel ID": "76.24-1-5", "Address": "399 STATE ST - 399 State St - Unit 605, Albany, NY, 12210"}
+    parcel = po.normalize(row, "tolemi")
+    assert parcel["street"] == "399 STATE ST"
+    assert parcel["full_street"] == "399 STATE ST - 399 State St - Unit 605"
+    assert po.normalize({"PRINT_KEY": "1", "PARCEL_ADDR": "5 Elm St"}, "nys")["full_street"] == "5 ELM ST"
+
+
 FIELDS = ["Parcel ID", "Address", "Zip Code", "Property Type", "Current Use", "Owner_1", "OwnAddr_1"]
 
 
@@ -118,6 +126,7 @@ def test_refresh_keeps_ids_and_links(setup):
         assert giglio.id == 7 and giglio.group_id == "g-giglio"
         assert giglio.current_use == "1 Family Res" and giglio.owner_occupied == "Yes"
         assert giglio.latitude == pytest.approx(42.1)
+        assert giglio.address == "15 WOOD TER - 15 Wood Ter, Albany, NY, 12208"
 
         bought = Property.query.filter_by(parcel_id="2.2-2-2").one()
         assert bought.id == 9

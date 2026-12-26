@@ -37,3 +37,9 @@ export function streetAddress(address) {
   if (includesWords(first, second)) return readable(first);
   return readable(first) + " - " + readable(second);
 }
+
+// The same, with the city, state and ZIP code.
+export function fullAddress(address) {
+  const city = (address || "").match(/, Albany\b.*$/i);
+  return streetAddress(address) + (city ? city[0] : "");
+}

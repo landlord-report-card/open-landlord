@@ -209,27 +209,33 @@ def current_use_from_class(prop_class):
 
 
 def normalize(row, kind):
-    """One parcel as {parcel_id, owner, mail, street, zip, use, house_number, lat, lon}."""
+    """One parcel as {parcel_id, owner, mail, street, full_street, zip, use, house_number, lat, lon}.
+
+    The city writes most streets twice, "399 STATE ST - 399 State St - Unit 605, Albany, NY, 12210".
+    street is the first half, used for matching. full_street keeps both, because sometimes only the
+    second has the unit number, or the two differ. The website shows it once (frontend/src/address.js)."""
     if kind == "nys":
         mail_street = (row.get("MAIL_ADDR") or "").strip() or (row.get("PO_BOX") or "").strip()
         tail = " ".join(p for p in ((row.get("MAIL_STATE") or "").strip(), (row.get("MAIL_ZIP") or "").strip()) if p)
         mail = ", ".join(p for p in (mail_street, (row.get("MAIL_CITY") or "").strip(), tail) if p) or None
+        street = (row.get("PARCEL_ADDR") or "").strip().upper()
         return {
             "parcel_id": (row.get("PRINT_KEY") or "").strip(),
             "owner": (row.get("PRIMARY_OWNER") or "").strip(),
-            "mail": mail, "street": (row.get("PARCEL_ADDR") or "").strip().upper(),
+            "mail": mail, "street": street, "full_street": street,
             "zip": (row.get("LOC_ZIP") or "").strip(),
             "use": current_use_from_class(row.get("PROP_CLASS")),
             "house_number": (row.get("LOC_ST_NBR") or "").strip(),
             "lat": as_float(row.get("LATITUDE")), "lon": as_float(row.get("LONGITUDE")),
         }
+    full_street = re.sub(r",\s*Albany\b.*$", "", strip_excel(row.get("Address")), flags=re.I).strip()
     street = strip_excel(row.get("Address")).split(" - ")[0].strip().upper()
     number = re.match(r"^(\d+[A-Z]?(?:[-/.]\d+[A-Z]?)?)\s", street)
     return {
         "parcel_id": strip_excel(row.get("Parcel ID")),
         "owner": strip_excel(row.get("Owner_1")),
         "mail": strip_excel(row.get("OwnAddr_1")) or None,
-        "street": street, "zip": strip_excel(row.get("Zip Code")),
+        "street": street, "full_street": full_street, "zip": strip_excel(row.get("Zip Code")),
         "use": strip_excel(row.get("Current Use")),
         "house_number": number.group(1) if number else "",
         "lat": None, "lon": None,
@@ -680,7 +686,7 @@ def refresh(args):
     for p, group_id, shown in assignments:
         parcel_id = p["parcel_id"]
         zip_code = existing_zips.get(parcel_id) or p["zip"][:10] or geocoded_zips.get(parcel_id)
-        address = ", ".join(x for x in (p["street"], "Albany", "NY", zip_code) if x)
+        address = ", ".join(x for x in (p["full_street"], "Albany", "NY", zip_code) if x)
         lat, lon = p["lat"], p["lon"]
         if lat is None or lon is None:
             old = current_row.get(id_of_parcel.get(parcel_id), {})
