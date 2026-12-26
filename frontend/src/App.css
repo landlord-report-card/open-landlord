@@ -249,6 +249,11 @@ h5.warning {
   font-family: 'Courier', monospace;
 }
 
+#property-card .owner-grade {
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
 .property-info {
     padding-left: 1rem;
     padding-right: 1rem;
@@ -296,8 +301,186 @@ body > #root > div {
 }
 
 
+/* Code violations on the landlord and property pages */
 
+/* Change this one number to split the landlord page differently. The map and violations get the rest. */
+.landlord-columns {
+  --properties-width: 33.333%;
+}
 
+@media (min-width: 576px) {
+  .landlord-columns > .landlord-properties {
+    flex: 0 0 var(--properties-width);
+  }
+}
 
+.case-list {
+  container-type: inline-size;
+  max-width: none;
+  --bs-card-spacer-x: 1rem;
+  --bs-card-spacer-y: 1rem;
+}
 
+.case-list .card-body {
+  padding-top: 1rem;
+}
 
+.case-table td, .case-table th {
+  overflow-wrap: anywhere;
+}
+
+.case-table .case-address {
+  overflow-wrap: break-word;
+}
+
+.case-table .case-number, .case-table .case-status, .case-table .case-cited {
+  white-space: nowrap;
+}
+
+.case-table .case-opened {
+  width: 24%;
+}
+
+.case-table.with-address .case-opened {
+  width: 17%;
+}
+
+.case-tag {
+  display: inline-block;
+  margin-top: .25rem;
+  padding: .1rem .5rem;
+  border-radius: .375rem;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.case-tag-owner {
+  background-color: #e2e3e5;
+  color: #2f3338;
+}
+
+.case-tag-changed {
+  background-color: #fff3cd;
+  color: #664d03;
+}
+
+.case-date-label {
+  display: none;
+}
+
+/* Beside the properties, the table has less room, so its text is smaller and wraps between words. */
+@container (max-width: 900px) {
+  .case-table {
+    font-size: .875rem;
+  }
+  .case-table td, .case-table th {
+    overflow-wrap: break-word;
+  }
+  .case-table .case-number, .case-table .case-status {
+    white-space: normal;
+  }
+  .case-table .case-opened, .case-table.with-address .case-opened {
+    width: auto;
+  }
+  .case-tag {
+    font-size: .8125rem;
+  }
+}
+
+/* Where the list is narrow, each case is a block instead of a table row. */
+@container (max-width: 700px) {
+  .case-date-label {
+    display: inline;
+  }
+  .case-table {
+    font-size: 1rem;
+  }
+  .case-table td {
+    overflow-wrap: anywhere;
+  }
+  .case-table, .case-table tbody {
+    display: block;
+  }
+  .case-table thead {
+    display: none;
+  }
+  .case-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: .75rem;
+    padding: .75rem;
+    border: 1px solid #dee2e6;
+    border-top-width: 0;
+  }
+  .case-table tr:first-child {
+    border-top-width: 1px;
+  }
+  .case-table td {
+    padding: 0;
+    border: 0;
+    grid-column: 1 / -1;
+  }
+  .case-table td.case-number { grid-column: 1; }
+  .case-table td.case-status { grid-column: 2; order: 1; }
+  .case-table td.case-description { order: 2; }
+  .case-table td.case-code { order: 3; }
+  .case-table td.case-opened, .case-table.with-address td.case-opened { order: 4; width: auto; }
+  .case-table td.case-cited { order: 5; }
+}
+
+.rent-here {
+  margin-bottom: 1rem;
+  border: 1px solid #dee2e6;
+  border-left: 5px solid #ffc107;
+  border-radius: 6px;
+  background-color: #f8f9fa;
+}
+
+.rent-here summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.rent-here summary::-webkit-details-marker {
+  display: none;
+}
+
+.rent-here summary::after {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 6px 4px;
+  border: solid #0d6efd;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.rent-here[open] summary::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+
+.rent-here-title {
+  display: block;
+  font-size: 1.4rem;
+}
+
+.rent-here-steps {
+  padding: 0 16px 14px;
+}
+
+.rent-here-steps ul {
+  margin-bottom: 10px;
+  padding-left: 20px;
+}
+
+.rent-here-steps li {
+  margin-bottom: 6px;
+}

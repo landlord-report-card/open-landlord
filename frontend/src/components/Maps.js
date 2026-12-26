@@ -1,21 +1,19 @@
 import { MapContainer, TileLayer, Popup, Marker } from 'react-leaflet'
+import { streetAddress } from '../address';
 
 
 function MapMarkers(props) {
     const withoutNullLat = props.properties.filter(v => v.latitude !== null);
     return (
       <>
-        {withoutNullLat.map(({latitude, longitude, id, address, code_violations_count, police_incidents_count, tenant_complaints_count}) => (
+        {withoutNullLat.map(({latitude, longitude, id, address}) => (
             <Marker key={id} position={[
                 latitude, 
                 longitude
             ]}
             >
             <Popup>
-                <p>{address}</p>
-                <p>Code Violations: {code_violations_count}</p>
-                <p>Police Incidents: {police_incidents_count}</p>
-                <p>Tenant Complaints: {tenant_complaints_count}</p>
+                <a href={"/property/" + id}>{streetAddress(address)}</a>
             </Popup>
           </Marker>
           ))}

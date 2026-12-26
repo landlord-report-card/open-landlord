@@ -2,7 +2,7 @@ from flask import Flask, render_template, flash, request, redirect, send_from_di
 from flask_marshmallow import Marshmallow
 from flask_cors import CORS, cross_origin
 from marshmallow import fields
-from models import db, Landlord, Property, Alias, CodeCase, CodeViolation, Eviction, DataLoad
+from models import db, Landlord, Property, Alias, CodeCase, CodeViolation, DataLoad
 from sqlalchemy.exc import SQLAlchemyError
 from constants import SEARCH_DEFAULT_MAX_RESULTS
 from datetime import date, timedelta
@@ -22,6 +22,8 @@ app.config['SQLALCHEMY_DATABASE_URI'] = os.environ['LANDLORD_DATABASE_URI']
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
     "pool_pre_ping": True,
     "pool_recycle": 300,
+    # The scheduled jobs' logs are public. A failed save must not print the row, which can name a tenant.
+    "hide_parameters": True,
 }
 
 db.init_app(app)
@@ -38,18 +40,6 @@ def force_https():
             return redirect(request.url.replace('http://', 'https://'), code=301)
 
 # Schema API initializations 
-class LandlordSchema(ma.SQLAlchemySchema):
-    class Meta:
-        model = Landlord
-        include_fk = True
-        include_relationships = True
-        load_instance = True
-
-    name = ma.auto_field()
-    id = ma.auto_field()
-    group_id = ma.auto_field()
-    address = ma.auto_field()
-
 class PropertySchema(ma.Schema):
     class Meta:
         fields = (
@@ -96,25 +86,12 @@ class CodeViolationSchema(ma.Schema):
             "case_id",
         )
 
-class EvictionSchema(ma.Schema):
-    class Meta:
-        fields = (
-            "caseid",
-            "case_date",
-            "petitioner",
-            "matched_name",
-            )
-
-LANDLORD_SCHEMA = LandlordSchema()
-LANDLORDS_SCHEMA = LandlordSchema(many=True)
 CODE_CASE_SCHEMA = CodeCaseSchema()
 CODE_CASES_SCHEMA = CodeCaseSchema(many=True)
 CODE_VIOLATION_SCHEMA = CodeViolationSchema()
 CODE_VIOLATIONS_SCHEMA = CodeViolationSchema(many=True)
 ALIAS_SCHEMA = AliasSchema()
 ALIASES_SCHEMA = AliasSchema(many=True)
-EVICTION_SCHEMA = EvictionSchema()
-EVICTIONS_SCHEMA = EvictionSchema(many=True)
 PROPERTY_SCHEMA = PropertySchema()
 PROPERTIES_SCHEMA = PropertySchema(many=True)
 
@@ -124,18 +101,64 @@ def serve():
     return app.send_static_file('index.html')
 
 
+# Pages the site draws in the browser from index.html, as in frontend/src/App.js.
+BROWSER_PAGES = {"about", "faq", "top", "action", "privacy"}
+
+
 @app.errorhandler(404)
 def not_found(e):
-    return app.send_static_file('index.html')
+    known = request.path.strip('/') in BROWSER_PAGES
+    return app.send_static_file('index.html'), 200 if known else 404
+
+
+def page(private):
+    """The site's one HTML page. The header asks search engines not to list a private owner."""
+    response = app.send_static_file('index.html')
+    if private:
+        response.headers['X-Robots-Tag'] = 'noindex'
+    return response
+
+
+@app.route('/landlord/<group_id>')
+def landlord_page(group_id):
+    landlord = Landlord.query.filter_by(group_id=group_id).first()
+    if landlord:
+        return page(utils.is_private_owner(group_id, landlord.name))
+    moved_to = utils.find_redirect(group_id)
+    if moved_to:
+        return redirect('/landlord/' + moved_to, code=301)
+    return page(True), 404
+
+
+@app.route('/property/<int:id>')
+def property_page(id):
+    property_obj = db.session.get(Property, id)
+    if not property_obj:
+        return page(True), 404
+    landlord = Landlord.query.filter_by(group_id=property_obj.group_id).first()
+    return page(landlord is None or utils.is_private_owner(landlord.group_id, landlord.name))
+
 
 # API Definitions
+
+
+def not_found_json(moved_to=None):
+    return jsonify({"error": "Not found", "moved_to": moved_to}), 404
+
+
+def number_arg(name, default, most):
+    """A whole number from the query string, kept between 1 and most."""
+    try:
+        return min(max(int(request.args.get(name) or default), 1), most)
+    except ValueError:
+        return default
 
 
 @app.route('/api/landlords/top/', methods=['GET'])
 @cross_origin()
 def get_top_landlords():
-    pageSize = int(request.args.get('pageSize')) if request.args.get('pageSize') else constants.DEFAULT_PAGE_SIZE
-    pageNumber = int(request.args.get('pageNumber')) if request.args.get('pageNumber') else constants.DEFAULT_PAGE_NUMBER
+    pageSize = number_arg('pageSize', constants.DEFAULT_PAGE_SIZE, constants.MAX_PAGE_SIZE)
+    pageNumber = number_arg('pageNumber', constants.DEFAULT_PAGE_NUMBER, 10 ** 6)
     sortBy = request.args.get('sortBy').lower() if request.args.get('sortBy') else constants.DEFAULT_SORT_BY
     sortDirection = request.args.get('sortDirection') if request.args.get('sortDirection') else constants.DEFAULT_SORT_DIRECTION
 
@@ -147,19 +170,23 @@ def get_top_landlords():
 @app.route('/api/landlords/<group_id>', methods=['GET'])
 @cross_origin()
 def get_landlord(group_id):
-    return LANDLORD_SCHEMA.jsonify(Landlord.query.filter_by(group_id=group_id).first())
+    landlord = Landlord.query.filter_by(group_id=group_id).first()
+    if not landlord:
+        return not_found_json(utils.find_redirect(group_id))
+    row = utils.public_landlord(landlord)
+    return jsonify({key: row[key] for key in ("name", "id", "group_id", "address", "is_private_owner")})
 
 
 @app.route('/api/landlords/', methods=['POST'])
 @cross_origin()
 def get_landlords_bulk():
     response_json = request.get_json()
-    landlord_ids = response_json["ids"] if "ids" in response_json else []
+    landlord_ids = list(dict.fromkeys(response_json.get("ids") or []))[:constants.SEARCH_DEFAULT_MAX_RESULTS]
     landlords = Landlord.query.filter(Landlord.group_id.in_(landlord_ids)).all()
     aliases = Alias.query.filter(Alias.group_id.in_(landlord_ids)).all()
     landlord_map = {}
     for landlord in landlords:
-        landlord_map[landlord.group_id] = landlord.as_dict()
+        landlord_map[landlord.group_id] = utils.public_landlord(landlord)
         alias_names = ', '.join([alias.name for alias in aliases if alias.group_id == landlord.group_id and alias.name != landlord.name])
         landlord_map[landlord.group_id]["aliases"] = alias_names
 
@@ -173,101 +200,40 @@ def get_landlord_aliases(group_id):
     return ALIASES_SCHEMA.jsonify(aliases)
 
 
-@app.route('/api/properties/<id>/violations', methods=['GET'])
+def wants_older_cases():
+    """?older=1 asks for the cases from before the past year instead of the past year's."""
+    return request.args.get('older') == '1'
+
+
+@app.route('/api/properties/<int:id>/violations', methods=['GET'])
 @cross_origin()
 def get_property_violations(id):
     property_obj = Property.query.get(id)
     if not property_obj:
         return jsonify([])
 
-    one_year_ago = date.today() - timedelta(days=365)
-
-    # Join CodeViolation → CodeCase, filter by parcel_id and apply_date
-    violations = db.session.query(
-        CodeViolation,
-        CodeCase.case_number,
-        CodeCase.case_id,
-        CodeCase.apply_date
-    ).join(
-        CodeCase, CodeCase.case_id == CodeViolation.code_case_id
-    ).filter(
-        CodeCase.parcel_id == property_obj.parcel_id,
-        CodeCase.apply_date >= one_year_ago
-    ).all()
-
-    results = []
-    for violation, case_number, case_id, apply_date in violations:
-        v = violation.__dict__.copy()
-        v.pop("_sa_instance_state", None)
-
-        v["case_number"] = case_number
-        v["case_id"] = case_id
-        v["issue_date"] = apply_date  # Use apply_date as issued date
-
-        results.append(v)
-
-    return jsonify(results)
+    return jsonify(utils.get_property_violations(property_obj, older=wants_older_cases()))
 
 
 @app.route('/api/landlords/<group_id>/code_violations', methods=['GET'])
 @cross_origin()
 def get_landlord_code_violations(group_id):
-    one_year_ago = date.today() - timedelta(days=365)
-
-    # Query all properties for this landlord
-    properties = Property.query.filter_by(group_id=group_id).all()
-    parcel_ids = [p.parcel_id for p in properties]
-
-    if not parcel_ids:
-        return jsonify([])
-
-    # Get CodeViolations joined with CodeCase, only past year
-    violations = db.session.query(
-        CodeViolation,
-        CodeCase.case_number,
-        CodeCase.case_id,
-        CodeCase.apply_date
-    ).join(
-        CodeCase, CodeCase.case_id == CodeViolation.code_case_id
-    ).filter(
-        CodeCase.parcel_id.in_(parcel_ids),
-        CodeCase.apply_date >= one_year_ago
-    ).all()
-
-    results = []
-    for violation, case_number, case_id, apply_date in violations:
-        v = violation.__dict__.copy()
-        v.pop("_sa_instance_state", None)
-
-        v["case_number"] = case_number
-        v["case_id"] = case_id
-        v["issue_date"] = apply_date
-
-        results.append(v)
-
-    return jsonify(results)
-
-
-@app.route('/api/landlords/<group_id>/evictions', methods=['GET'])
-@cross_origin()
-def get_landlord_evictions(group_id):
-    one_year_ago = date.today() - timedelta(days=365) 
-    evictions = Eviction.query\
-        .filter(Eviction.case_date >= one_year_ago)\
-        .filter(Eviction.group_id == group_id)
-    return EVICTIONS_SCHEMA.jsonify(evictions)
+    return jsonify(utils.get_landlord_violations(group_id, older=wants_older_cases()))
 
 
 @app.route('/api/landlords/<group_id>/grades', methods=['GET'])
 @cross_origin()
 def get_landlord_grades(group_id):
-    landlord = Landlord.query.filter_by(group_id=group_id).first().as_dict()
-    city_stats = utils.get_city_average_stats()
-    landlord_stats = utils.get_landlord_stats(group_id)
+    landlord = Landlord.query.filter_by(group_id=group_id).first()
+    if not landlord:
+        return not_found_json(utils.find_redirect(group_id))
+    city = utils.get_city()
+    landlord_stats = utils.get_landlord_stats(group_id, city["units"])
 
-    grades = utils.add_grade_and_color(landlord_stats, city_stats)
-    grades.update(landlord)
+    grades = utils.add_grade_and_color(landlord_stats, city["stats"])
+    grades.update(utils.public_landlord(landlord))
     grades.update(utils.calculate_landlord_score(grades))
+    grades["has_ownership_history"] = utils.use_ownership_history()
     return jsonify(grades)
 
 
@@ -281,12 +247,7 @@ def get_landlord_properties(group_id):
 @app.route('/api/landlords/<group_id>/unsafe_unfit', methods=['GET'])
 @cross_origin()
 def get_landlord_unsafe_unfit_properties(group_id):
-    one_year_ago = date.today() - timedelta(days=365) 
-    properties = Property.query.filter(Property.group_id == group_id).join(CodeCase, Property.parcel_id==CodeCase.parcel_id) \
-        .filter(CodeCase.case_type == constants.UNSAFE_UNFIT_TYPE) \
-        .filter(CodeCase.apply_date >= one_year_ago) \
-        .all()
-    return PROPERTIES_SCHEMA.jsonify(properties)
+    return jsonify(utils.get_unsafe_unfit_cases(group_id))
 
 
 @app.route('/api/status', methods=['GET'])
@@ -314,84 +275,53 @@ def get_data_status():
 @app.route('/api/stats', methods=['GET'])
 @cross_origin()
 def get_city_stats():
-    stats = utils.get_city_average_stats()
-    return stats
+    return jsonify(utils.get_city()["stats"])
 
 
 @app.route('/api/search', methods=['GET'])
 @cross_origin()
 def get_search_results():
-    max_results = request.args.get('max_results') if request.args.get('max_results') else SEARCH_DEFAULT_MAX_RESULTS
-    search_string = request.args.get('query') if request.args.get('query') else ""
-    return PROPERTIES_SCHEMA.jsonify(utils.perform_search(search_string, max_results).all())
-    
+    max_results = number_arg('max_results', SEARCH_DEFAULT_MAX_RESULTS, SEARCH_DEFAULT_MAX_RESULTS)
+    search_string = (request.args.get('query') or "").strip()
+    if not search_string:
+        return jsonify([])
+    results, total = utils.perform_search(search_string, max_results)
+    response = PROPERTIES_SCHEMA.jsonify(results)
+    response.headers['X-Total-Count'] = str(total)
+    return response
 
 
-@app.route('/api/properties/<id>', methods=['GET'])
+@app.route('/api/properties/<int:id>', methods=['GET'])
 @cross_origin()
 def get_property(id):
 
-    property_obj = Property.query.get(id).as_dict()
+    property_obj = Property.query.get(id)
+    if not property_obj:
+        return not_found_json()
+    property_obj = property_obj.as_dict()
 
-    two_years_ago = date.today() - timedelta(days=730)
     one_year_ago = date.today() - timedelta(days=365)
 
-    # MOST RECENT ROP (valid OR expired)
-    most_recent_rop = db.session.query(CodeCase).filter(
-        CodeCase.parcel_id == property_obj["parcel_id"],
-        CodeCase.case_type == constants.ROP_TYPE,
-        CodeCase.case_status == "Closed"
-    ).order_by(
-        CodeCase.final_date.desc()
-    ).first()
+    property_obj.update(utils.get_property_permit_info(property_obj["parcel_id"]))
+    property_obj["is_public_housing"] = bool(
+        constants.UNITS_FROM_OTHER_SOURCES.get(property_obj["group_id"], {}).get("public_housing"))
 
-    # MOST RECENT VALID ROP
-    recent_rop = db.session.query(CodeCase).filter(
-        CodeCase.parcel_id == property_obj["parcel_id"],
-        CodeCase.case_type == constants.ROP_TYPE,
-        CodeCase.case_status == "Closed",
-        CodeCase.final_date >= two_years_ago
-    ).order_by(
-        CodeCase.final_date.desc()
-    ).first()
-
-    # Active / Expired Logic
-    property_obj["has_rop"] = recent_rop is not None
-
-    property_obj["expired_rop"] = (
-        most_recent_rop is not None and recent_rop is None
-    )
-
-    # Unit Count (VALID ROP ONLY)
-    if recent_rop and recent_rop.number_of_units_to_receive_rops:
-        property_obj["unit_count"] = int(recent_rop.number_of_units_to_receive_rops)
-    else:
-        property_obj["unit_count"] = 0
-
-    # ROP Fields (MOST RECENT ROP)
-    if most_recent_rop:
-        property_obj["rop_case_id"] = most_recent_rop.case_id
-        property_obj["rop_case_number"] = most_recent_rop.case_number
-        property_obj["rop_issue_date"] = most_recent_rop.final_date
-    else:
-        property_obj["rop_case_id"] = None
-        property_obj["rop_case_number"] = None
-        property_obj["rop_issue_date"] = None
-
-    # Unsafe / Unfit Case (unchanged)
+    # Unsafe / Unfit Case
     unsafe_unfit = CodeCase.query.filter(
         CodeCase.parcel_id == property_obj["parcel_id"],
         CodeCase.case_type == constants.UNSAFE_UNFIT_TYPE,
         CodeCase.apply_date >= one_year_ago
-    ).first()
+    ).order_by(CodeCase.case_status == "Closed", CodeCase.apply_date.desc()).first()
 
     if unsafe_unfit:
         property_obj["unsafe_unfit_case_number"] = unsafe_unfit.case_number
         property_obj["unsafe_unfit_case_id"] = unsafe_unfit.case_id
+        property_obj["unsafe_unfit_is_closed"] = unsafe_unfit.case_status == "Closed"
     else:
         property_obj["unsafe_unfit_case_number"] = None
         property_obj["unsafe_unfit_case_id"] = None
 
+    property_obj["has_ownership_history"] = utils.use_ownership_history()
     return jsonify(property_obj)
 
 

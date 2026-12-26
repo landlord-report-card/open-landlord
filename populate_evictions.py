@@ -19,6 +19,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+import job_errors
 from sqlalchemy import inspect
 
 from models import db, Alias, Eviction, DataLoad, sync_data_load_id_sequence
@@ -263,4 +264,4 @@ def main():
 
 
 if __name__ == "__main__":
-	sys.exit(main())
+	sys.exit(job_errors.run(main))

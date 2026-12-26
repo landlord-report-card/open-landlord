@@ -7,7 +7,7 @@ import importlib.util
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -25,6 +25,11 @@ from app import app  # noqa: E402
 from models import db, CodeCase, CodeViolation, DataLoad  # noqa: E402
 
 
+VIOLATION_KEYS = ["EntityViolationId", "EntityId", "CodeNumber", "CodeDescription", "RevisionCodeText",
+                  "CorrectiveAction", "CategoryName", "CodeStatus", "ViolationPriority", "CitationIssueDate",
+                  "ComplianceDate", "ResolveDate"]
+
+
 class FakeResponse:
     def __init__(self, body):
         self.body = body
@@ -40,8 +45,22 @@ class FakeCity:
         self.cases_per_window = cases_per_window
         self.fail_windows = fail_windows
         self.windows = []
+        self.permits_fetched = []
+        self.violations_fetched = []
+        self.permit_fields = [{"FieldName": "ISSUEROPS", "Value": True},
+                              {"FieldName": "NumberofUnitstoReceiveROPs", "Value": 2}]
+        self.fail_permits = False
 
     def post(self, url, json=None, headers=None, timeout=None):
+        if url == pull.CUSTOM_FIELDS_URL:
+            self.permits_fetched.append(json["EntityId"])
+            if self.fail_permits:
+                raise pull.requests.Timeout("slow")
+            return FakeResponse({"Success": True, "Result": {"CustomGroups": [{"CustomFields": self.permit_fields}]}})
+        if url == pull.VIOLATIONS_URL:
+            self.violations_fetched.append(json["EntityId"])
+            return FakeResponse({"Result": [dict.fromkeys(VIOLATION_KEYS, None) | {
+                "EntityViolationId": "new-" + json["EntityId"], "EntityId": json["EntityId"]}]})
         criteria = json["CodeCaseCriteria"]
         window = (criteria["OpenedDateFrom"], criteria["OpenedDateTo"])
         self.windows.append(window)
@@ -135,3 +154,137 @@ def test_successful_load_is_recorded(city, database, monkeypatch):
     loads = db.session.query(DataLoad).all()
     assert [(d.dataset, d.row_count) for d in loads] == [("code_cases", 3)]
     assert db.session.query(CodeCase).count() == 3
+
+
+class ApiTime(datetime):
+    """The city sends times as text, which Postgres takes but SQLite does not. This is both."""
+
+    def __getitem__(self, key):
+        return self.isoformat()[key]
+
+
+def permit(case_id, final_days_ago=None, status="Closed", case_type="ROP"):
+    final = None if final_days_ago is None else \
+        ApiTime.fromtimestamp((datetime.now() - timedelta(days=final_days_ago)).timestamp())
+    return {"CaseId": case_id, "CaseNumber": case_id, "CaseType": case_type, "CaseStatus": status,
+            "Description": "", "ApplyDate": ApiTime(2015, 1, 2), "FinalDate": final, "Address": None,
+            "MainParcel": "1"}
+
+
+def test_every_permit_is_fetched_and_settled_ones_only_once(city, database, monkeypatch):
+    cases = [permit("open", status="Open"), permit("recent", 30), permit("old", 1000),
+             permit("legacy", status="In Compliance"), permit("not-a-permit", 5, case_type="CODE ENFORCEMENT")]
+    monkeypatch.setattr(pull, "build_full_code_case_results", lambda: cases)
+    pull.populate_code_cases()
+    assert sorted(city.permits_fetched) == ["legacy", "old", "open", "recent"]
+    stored = {c.case_id: c for c in db.session.query(CodeCase).all()}
+    assert stored["old"].number_of_units_to_receive_rops == 2
+    assert stored["old"].issue_rops is True
+    assert stored["old"].units_to_receive_an_rop == ""  # fetched, and blank at the city
+    assert stored["not-a-permit"].units_to_receive_an_rop is None
+
+    city.permits_fetched.clear()
+    pull.populate_code_cases()
+    assert sorted(city.permits_fetched) == ["open", "recent"]
+    assert db.session.get(CodeCase, "old").number_of_units_to_receive_rops == 2
+
+    # A settled permit that changes is fetched again.
+    city.permits_fetched.clear()
+    cases[2]["CaseStatus"] = "No Longer Rental"
+    pull.populate_code_cases()
+    assert sorted(city.permits_fetched) == ["old", "open", "recent"]
+
+
+def test_older_permits_are_spread_over_runs_newest_first(city, monkeypatch):
+    monkeypatch.setattr(pull, "BACKFILL_PER_RUN", 2)
+    cases = [permit("a", 3000), permit("b", 1000), permit("c", 2000), permit("now", 10)]
+    fields = pull.get_permit_fields(cases, stored={})
+    assert city.permits_fetched == ["now", "b", "c"]
+    assert "a" not in fields
+
+
+def test_failed_permit_fetches(city):
+    city.fail_permits = True
+    # An older permit can wait for the next run.
+    assert pull.get_permit_fields([permit("old", 1000), permit("older", 1001)], stored={}) == {}
+    assert city.permits_fetched == ["old"] * pull.MAX_TRIES
+    # A current one stops the pull, so the tables keep their data.
+    with pytest.raises(pull.PullError):
+        pull.get_permit_fields([permit("recent", 30)], stored={})
+
+
+def test_permit_without_custom_fields_is_blank(city, monkeypatch):
+    for result in [None, {"CustomGroups": []}, {"CustomGroups": [{"CustomFields": None}]}]:
+        monkeypatch.setattr(pull.requests, "post", lambda *a, **k: FakeResponse({"Success": True, "Result": result}))
+        assert pull.fetch_permit_fields(permit("x"))["units_to_receive_an_rop"] == ""
+
+
+def add_enforcement_case(case_id, closed_days_ago, violations=1, status="Closed"):
+    final = None if closed_days_ago is None else datetime.now() - timedelta(days=closed_days_ago)
+    db.session.add(CodeCase(case_id=case_id, case_type="CODE ENFORCEMENT", case_status=status, final_date=final))
+    for n in range(violations):
+        db.session.add(CodeViolation(code_violation_id="old-%s-%d" % (case_id, n), code_case_id=case_id))
+
+
+def test_violations_of_long_closed_cases_are_kept(city, database):
+    add_enforcement_case("long-closed", 400)
+    add_enforcement_case("long-closed-none-stored", 400, violations=0)
+    add_enforcement_case("just-closed", 10)
+    add_enforcement_case("open", None, status="Open")
+    db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=2), row_count=3))
+    db.session.commit()
+    pull.populate_violations()
+    assert sorted(city.violations_fetched) == ["just-closed", "long-closed-none-stored", "open"]
+    assert {v.code_violation_id for v in db.session.query(CodeViolation).all()} == {
+        "old-long-closed-0", "new-just-closed", "new-long-closed-none-stored", "new-open"}
+    assert db.session.query(DataLoad).order_by(DataLoad.id.desc()).first().row_count == 4
+
+
+def test_violations_of_active_cases_with_an_old_closed_date_are_fetched(city, database):
+    # The city leaves the old closed date on a case that became active again (CODE26-286470).
+    for status in ["In Prosecution", "In Violation", "In Collections", "Open", None]:
+        add_enforcement_case(str(status), 400, status=status)
+    for status in pull.FINISHED_STATUSES:
+        add_enforcement_case(status, 400, status=status)
+    db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=2), row_count=8))
+    db.session.commit()
+    pull.populate_violations()
+    assert sorted(city.violations_fetched) == ["In Collections", "In Prosecution", "In Violation", "None", "Open"]
+
+
+def test_a_case_that_just_ended_with_an_old_closed_date_is_fetched_once_more(city, database, monkeypatch):
+    add_enforcement_case("case", 400, status="In Prosecution")
+    db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=2), row_count=1))
+    db.session.commit()
+    monkeypatch.setattr(pull, "build_full_code_case_results", lambda: [permit("case", 400, case_type="CODE ENFORCEMENT")])
+    assert pull.main() == 0
+    assert city.violations_fetched == ["case"]
+    assert pull.main() == 0
+    assert city.violations_fetched == ["case"]
+    assert db.session.query(CodeViolation).one().code_violation_id == "new-case"
+
+
+def test_violations_are_all_fetched_when_the_last_load_was_long_ago(city, database):
+    # Closed 200 days ago but last loaded 150 days ago: too soon after closing to rely on.
+    add_enforcement_case("closed", 200)
+    db.session.commit()
+    assert pull.settled_violations_cutoff() is None
+    db.session.add(DataLoad(dataset="code_violations", loaded_at=datetime.now() - timedelta(days=150), row_count=1))
+    db.session.commit()
+    pull.populate_violations()
+    assert city.violations_fetched == ["closed"]
+
+
+def test_losing_a_tenth_of_the_units_stops_the_load(monkeypatch):
+    def permit(case_id, units):
+        return {"case_id": case_id, "case_type": "ROP", "case_status": "Closed", "case_number": case_id, "parcel_id": case_id,
+                "apply_date": None, "final_date": datetime.now().strftime("%Y-%m-%dT05:00:00"), "address_line_1": case_id + " ELM ST",
+                "address_line_2": "", "number_of_residential_units_in_building": units, "number_of_units_to_receive_rops": units,
+                "units_to_receive_an_rop": "", "issue_rops": True}
+    rows = [permit("a", 9), permit("b", 1)]
+    with app.app_context():
+        monkeypatch.setattr(pull.utils, "permit_cases_query", lambda: type("Q", (), {
+            "all": lambda self: [pull.SimpleNamespace(**dict(r, final_date=datetime.now(), apply_date=None)) for r in rows]})())
+        pull.check_units(rows[:1])
+        with pytest.raises(pull.PullError):
+            pull.check_units(rows[1:])

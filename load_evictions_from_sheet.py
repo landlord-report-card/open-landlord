@@ -36,6 +36,7 @@ from collections import Counter
 
 EXPECTED_HEADER = ["Caseid", "Petitioner", "Date", "MatchedName"]
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
+import job_errors
 DEFAULT_RANGE = "Export!A:D"
 
 
@@ -164,4 +165,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(job_errors.run(main))
