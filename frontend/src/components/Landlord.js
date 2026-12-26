@@ -170,7 +170,8 @@ function LandlordDetailColumn(props) {
             <><span className="landlord-attribute">Total Rental Unit Count: </span>
             <span className="font-handwritten">{props.landlord.unit_count}{props.landlord.unit_count_at_least && " or more"}
             {props.landlord.unit_count_sold > 0 && " (" + props.landlord.unit_count_sold + " at properties sold in the past year)"}
-            {props.landlord.unit_count_expired > 0 && " (permit expired for " + props.landlord.unit_count_expired + ")"}</span><br/></>
+            {props.landlord.unit_count_expired > 0 && " (permit expired for " + props.landlord.unit_count_expired + ")"}
+            {props.landlord.unit_count_source && " (from " + props.landlord.unit_count_source + ")"}</span><br/></>
           }
           <AliasesBlock aliases={props.aliases}/>
         </Col>

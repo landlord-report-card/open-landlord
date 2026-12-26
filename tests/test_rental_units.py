@@ -350,6 +350,26 @@ def test_a_unit_count_from_any_source_brings_the_grade_back(client, monkeypatch)
     assert utils.get_city_average_stats()["mean_evictions_per_unit"] == 4 / 100
 
 
+def test_a_count_from_other_sources_replaces_the_permits(client, monkeypatch):
+    add_case("here", 10, number_of_units_to_receive_rops=4)
+    evict("g1", 4)
+    db.session.commit()
+    monkeypatch.setattr(constants, "UNITS_FROM_OTHER_SOURCES", {
+        "g1": {"units": 100, "source": "federal records"}, "not on the site": {"units": 900, "source": "x"}})
+    body = get(client, "/api/landlords/g1/grades")
+    assert (body["unit_count"], body["unit_count_source"], body["evictions_per_unit"]) == (100, "federal records", 4 / 100)
+    assert body["grade"] is not None
+    assert get(client, "/api/landlords/g2/grades")["unit_count_source"] is None
+    units = utils.get_units_by_group()
+    assert "not on the site" not in units and units.city_total == 100  # the permit's 4 aren't added
+    assert utils.get_city_average_stats()["mean_evictions_per_unit"] == 4 / 100
+
+
+def test_every_count_from_other_sources_is_complete():
+    for listed in constants.UNITS_FROM_OTHER_SOURCES.values():
+        assert listed["units"] > 0 and isinstance(listed["checked"], date) and listed["source"]
+
+
 def test_no_permitted_units_treatment_is_one_setting(client, monkeypatch):
     evict("g2", 4)
     db.session.commit()
