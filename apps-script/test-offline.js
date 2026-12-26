@@ -16,6 +16,10 @@ function gridSheet(grid) {
     : range(a, c, nr, nc) };
 }
 
+// Court emails are dated before the current week unless a test says otherwise.
+const LONG_AGO = -60 * 864e5;
+const realFormat = (d, tz, pattern) => pattern === 'yyyy-MM-dd' ? d.toLocaleDateString('en-CA', { timeZone: tz }) : 'Dec 8';
+
 function makeEnv(threadsSpec, opts = {}) {
   const sheetRows = [['LT-000001-26']]; // pre-existing
   // Matches: header, one existing landlord. Columns A-J.
@@ -36,7 +40,7 @@ function makeEnv(threadsSpec, opts = {}) {
     t.getId = () => t.id; t.addLabel = l => t.labels.add(l.name); t.removeLabel = l => t.labels.delete(l.name);
     t.moveToArchive = () => { t.inInbox = false; };
     t.getMessages = () => t.msgs.map(m => ({ getId: () => m.id, getSubject: () => m.subject,
-      getDate: () => new Date(2026, 11, 8), getAttachments: () => m.atts }));
+      getDate: () => m.date || new Date(LONG_AGO), getAttachments: () => m.atts }));
   });
   const ctx = {
     Logger: { log: x => logs.push(String(x)) },
@@ -48,7 +52,7 @@ function makeEnv(threadsSpec, opts = {}) {
       getUserLabelByName: n => labels[n] ? { name: n, getThreads: () => threads.filter(t => t.labels.has(n)) } : null,
       createLabel: n => (labels[n] = true, { name: n }),
     },
-    Utilities: { sleep: ms => { now += ms; }, formatDate: () => 'Dec 8' },
+    Utilities: { sleep: ms => { now += ms; }, formatDate: realFormat },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.test' }), getScriptTimeZone: () => 'America/New_York' },
     MailApp: { sendEmail: m => sent.push(m) },
     SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: name =>
@@ -240,6 +244,102 @@ const builder = h => { let day; const b = { timeBased: () => b, everyDays: () =>
 e.ctx.ScriptApp = { getProjectTriggers: () => triggers.map(t => ({ getHandlerFunction: () => t.h, t })),
   deleteTrigger: x => { triggers = triggers.filter(t => t !== x.t); }, newTrigger: builder, WeekDay: { MONDAY: 'MONDAY', FRIDAY: 'FRIDAY' } };
 e.ctx.installTriggers();
-assert.deepStrictEqual(triggers.map(t => t.h).sort(), ['checkDataFreshness', 'getBlobs', 'weeklyEmail']);
+assert.deepStrictEqual(triggers.map(t => t.h).sort(), ['checkDataFreshness', 'getBlobs', 'remindIfCalendarsMissing', 'weeklyEmail']);
 assert.strictEqual(triggers.find(t => t.h === 'weeklyEmail').day, 'FRIDAY');
 console.log('14 ok: installTriggers is idempotent, weekly email on Fridays');
+
+// ─── This week's calendars: confirmation and reminders ───
+// A clock the test can move. Times are Albany time (UTC-5 in winter).
+function atTime(env, iso) {
+  const t = new Date(iso + '-05:00').getTime();
+  env.ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(t); } static now() { return t; } };
+}
+const mail = (date, ...atts) => Object.assign(atts, { date: new Date(date + '-05:00') });
+const cvOnly = 'Monday December 28, 2026\nCV-000200-26/AL - Bank vs. Someone';
+// Runs the Friday email with its digest parts stubbed, and drops it from the sent list.
+function friday(env, iso) {
+  atTime(env, iso);
+  env.ctx.matchDigest_ = () => ({ topUnmatched: [], needsReview: 0 });
+  env.ctx.fetchSiteStatus_ = () => ({ datasets: {} });
+  env.ctx.weeklyEmail();
+  return env.sent.pop();
+}
+const deliver = (env, m) => { const t = env.threads[0]; t.msgs.push({ id: 'N' + t.msgs.length, subject: 'Calendar', date: m.date,
+  atts: makeEnv([[m]]).threads[0].msgs[0].atts }); t.inInbox = true; };
+
+// 15. Nobody requests: Friday asks, then one reminder each morning through Thursday, none on Friday
+e = makeEnv([[]]); e.props.REMINDER_EMAILS = 'team@example.test';
+const ask = friday(e, '2026-12-25T08:20:00');
+assert.ok(ask.body.includes('From:         12/18/2026') && ask.body.includes('To:           01/08/2027'));
+e.ctx.remindIfCalendarsMissing(); assert.strictEqual(e.sent.length, 0, 'no reminder on Friday itself');
+for (const d of ['12-26', '12-27', '12-28', '12-29', '12-30', '12-31']) { atTime(e, `2026-${d}T08:20:00`); e.ctx.remindIfCalendarsMissing(); }
+assert.strictEqual(e.sent.length, 6);
+assert.ok(e.sent.every(m => m.to === 'team@example.test' && m.body.includes('From:         12/18/2026')));
+atTime(e, '2027-01-01T08:20:00'); e.ctx.remindIfCalendarsMissing(); assert.strictEqual(e.sent.length, 6);
+console.log('15 ok: daily reminders Saturday to Thursday\nSubject: ' + e.sent[0].subject + '\n' + e.sent[0].body);
+
+// 16. Both calendars in on Friday: one confirmation, no reminders, asked again the next Friday
+e = makeEnv([[]]); e.props.REMINDER_EMAILS = 'team@example.test'; friday(e, '2026-12-25T08:20:00');
+deliver(e, mail('2026-12-25T10:00:00', pdf('CourtCalendar.pdf', good1)));
+deliver(e, mail('2026-12-25T10:01:00', pdf('CourtCalendar.pdf', good2)));
+atTime(e, '2026-12-25T16:24:00'); e.ctx.getBlobs();
+assert.strictEqual(e.sent.length, 1);
+assert.strictEqual(e.sent[0].to, 'team@example.test');
+assert.ok(e.sent[0].subject.includes('(2 new)') && /cases listed: 3/.test(e.sent[0].body));
+assert.ok(!JSON.stringify([e.sent, e.props]).includes('TENANT'));
+e.ctx.getBlobs(); atTime(e, '2026-12-26T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, 1);
+friday(e, '2027-01-01T08:20:00'); atTime(e, '2027-01-02T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, 2); assert.ok(e.sent[1].subject.startsWith('Reminder'));
+console.log('16 ok: one confirmation, then quiet until next week\nSubject: ' + e.sent[0].subject + '\n' + e.sent[0].body);
+
+// 17. One of two, or the same one twice, still reminds. The missing one then completes the week.
+e = makeEnv([[]]); friday(e, '2026-12-25T08:20:00');
+deliver(e, mail('2026-12-25T10:00:00', pdf('CourtCalendar.pdf', good1)));
+deliver(e, mail('2026-12-25T10:05:00', pdf('CourtCalendar.pdf', good1)));
+atTime(e, '2026-12-26T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, 1); assert.ok(e.sent[0].subject.includes('1 of 2'));
+deliver(e, mail('2026-12-27T07:00:00', pdf('CourtCalendar.pdf', good2)));
+atTime(e, '2026-12-27T08:20:00'); e.ctx.remindIfCalendarsMissing(); // reads the inbox first
+assert.strictEqual(e.sent.length, 2); assert.ok(e.sent[1].subject.includes("evictions are in (2 new)"));
+console.log('17 ok: a partial week keeps reminding, and new mail is read before reminding');
+
+// 18. No new cases, and a calendar with no evictions on it, still finish the week
+e = makeEnv([[]]); friday(e, '2026-12-25T08:20:00'); e.sheetRows.push(['LT-000102-26']);
+deliver(e, mail('2026-12-25T10:00:00', pdf('a.pdf', good2)));
+deliver(e, mail('2026-12-25T10:01:00', pdf('b.pdf', cvOnly)));
+atTime(e, '2026-12-25T16:24:00'); e.ctx.getBlobs();
+assert.ok(e.sent.some(m => m.subject.includes('no new evictions')));
+const before = e.sent.length; atTime(e, '2026-12-26T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, before);
+console.log('18 ok: a week with nothing new still counts as done');
+
+// 19. An unreadable calendar doesn't count, and the reminder says so. Fixing it completes the week.
+e = makeEnv([[]]); friday(e, '2026-12-25T08:20:00');
+deliver(e, mail('2026-12-25T10:00:00', pdf('a.pdf', good1)));
+deliver(e, mail('2026-12-25T10:01:00', pdf('b.pdf', broken)));
+atTime(e, '2026-12-26T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.deepStrictEqual(e.sent.map(m => /need attention|1 of 2/.exec(m.subject)[0]), ['need attention', '1 of 2']);
+assert.ok(e.sent[1].body.includes('1 court email(s) did arrive'));
+assert.ok(e.props.THIS_WEEKS_CALENDARS.includes('"unreadable":["N1"]'));
+e.ctx.DocumentApp.openById = id => ({ getBody: () => ({ getText: () => id === broken ? good2 : id }) });
+e.ctx.retryFailed(); e.ctx.getBlobs();
+assert.ok(e.sent[2].subject.includes('evictions are in (2 new)'));
+assert.ok(e.props.THIS_WEEKS_CALENDARS.includes('"unreadable":[]'));
+// A bad PDF followed by a good one in the same email is still reported
+e = makeEnv([[]]); friday(e, '2026-12-25T08:20:00');
+deliver(e, mail('2026-12-25T10:00:00', pdf('b.pdf', broken), pdf('a.pdf', good1)));
+atTime(e, '2026-12-26T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.ok(e.sent[1].body.includes('1 court email(s) did arrive'));
+console.log('19 ok: unreadable calendars keep the reminders on until fixed');
+
+// 20. Last week's email doesn't count, a midweek install or test run starts no reminders, and a week can be skipped
+e = makeEnv([[]]); friday(e, '2026-12-25T08:20:00');
+deliver(e, mail('2026-12-24T23:30:00', pdf('a.pdf', good1), pdf('b.pdf', good2)));
+atTime(e, '2026-12-26T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, 1); assert.ok(e.sent[0].subject.startsWith('Reminder'));
+e.ctx.stopRemindersThisWeek(); atTime(e, '2026-12-27T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, 1);
+e = makeEnv([[]]); friday(e, '2026-12-26T12:00:00'); atTime(e, '2026-12-27T08:20:00'); e.ctx.remindIfCalendarsMissing();
+assert.strictEqual(e.sent.length, 0);
+console.log('20 ok: week boundary, midweek install and skipping a week');

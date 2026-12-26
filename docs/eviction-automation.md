@@ -8,6 +8,8 @@ Evictions now reach the site without a download or a terminal session.
 | Evictions are loaded from the tenant-free export sheet, with the loader's checks | GitHub Action "Load Evictions" | Daily, 6 AM Albany time |
 | The watchdog emails if data goes stale or court emails stop | Apps Script `checkDataFreshness` | Daily, 9 AM |
 | The calendar request reminder and weekly digest are emailed | Apps Script `weeklyEmail` | Fridays, 8 AM |
+| A confirmation is emailed once both of the week's calendars have been read | Apps Script `getBlobs` | Once a week, within 8 hours of the calendars arriving |
+| If they haven't been, a reminder is emailed | Apps Script `remindIfCalendarsMissing` | Daily, 8 AM, Saturday to Thursday |
 | "Last updated" dates appear in the site footer | `/api/status` | Always |
 
 Tenant names stay in the Logger sheet. The GitHub job can open only the export sheet, which holds four columns: Caseid, Petitioner, Date and MatchedName. The job refuses any other columns.
@@ -53,6 +55,15 @@ In the repository, open **Settings**, then **Secrets and variables**, then **Act
 4. Choose `installTriggers` and click **Run** once. Approve the permissions it asks for.
 
 To test it, run `weeklyEmail` and `checkDataFreshness` by hand once.
+
+### Confirmation and reminder emails
+
+These go to `REMINDER_EMAILS`. A week runs from Friday to Thursday, and it's done when both calendars (the Civil part and the Courtroom Calendar part) have been read, even if they held no new cases.
+
+- One calendar alone, the same calendar twice, or a PDF that can't be read doesn't finish the week, so the reminders continue.
+- The script can't tell which part a calendar came from. It counts two different calendars as both parts.
+- Reminders start only after a Friday `weeklyEmail`. Running it by hand on another day doesn't start them.
+- To skip a week, for example when the court is closed, run `stopRemindersThisWeek`.
 
 ## When something fails
 
