@@ -74,8 +74,8 @@ UNIT_CORRECTIONS = {
 
 # Total rental units of landlords who have no city permits to count, by landlord group (David,
 # December 25, 2026). It replaces whatever the permits say, so nothing is counted twice. "source" is
-# shown on the landlord's page. "public_housing" changes what property pages say about a missing permit,
-# because public housing may not need one (not confirmed with the city). Recheck the count once a year.
+# shown on the landlord's page. "public_housing" owners don't need city rental permits
+# (David, December 25, 2026), so their property pages don't treat a missing one as a problem. Recheck the count once a year.
 UNITS_FROM_OTHER_SOURCES = {
     # Albany Housing Authority with its partnership buildings: 1,640 units checked against HUD's public
     # housing and tax credit files, 569 from the authority's own documents. Lincoln Square is vacant, so 0.

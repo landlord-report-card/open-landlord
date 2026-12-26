@@ -36,7 +36,7 @@ function PropertyUnsafeUnfitWarning(props) {
 }
 
 
-// Public housing may not need a rental permit, so this doesn't tell renters to ask for one or report it.
+// Public housing doesn't need a rental permit, so this doesn't tell renters to ask for one or report it.
 function PublicHousingBox() {
     return (
         <details className="rent-here font-typewriter">
@@ -51,7 +51,7 @@ function PublicHousingBox() {
               <li><strong>Repairs or safety problems:</strong> contact the Housing Authority first, then Code Enforcement, <a href="tel:+15184345995">518-434-5995</a>.</li>
               <li><strong>Get free help</strong> from United Tenants of Albany: <a href="tel:+15184368997">518-436-8997</a>, ext. 3. Talk to them before you stop paying rent.</li>
             </ul>
-            <p className="mb-0">We rarely find city rental permits for these buildings. Public housing may not need one.</p>
+            <p className="mb-0">The Housing Authority’s buildings don’t need a city rental permit.</p>
           </div>
         </details>
     )
@@ -87,7 +87,7 @@ function RentHereBox({ property }) {
 
 function unitCountText(property) {
     if (property.unit_count === null) return 'Unclear in city records';
-    if (property.is_public_housing && !property.unit_count) return 'Not in city permit records';
+    if (property.is_public_housing && !property.unit_count) return 'Not listed for this building';
     return property.unit_count + (property.unit_count_at_least ? ' or more' : '')
         + (property.unit_count_permit_expired ? ' (permit expired)' : '');
 }
@@ -97,7 +97,7 @@ function PropertyInfo(props) {
         <>
           <span>Owner: </span> &nbsp;<a href={"/landlord/" + props.property.group_id}>{props.property.owner.name}</a><br />
           <span>Has Active Residential Occupancy Permit (ROP): </span>
-          {props.property.has_rop ? 'Yes' : props.property.is_public_housing ? 'None found, may not be needed' : 'No'}
+          {props.property.has_rop ? 'Yes' : props.property.is_public_housing ? 'Not required' : 'No'}
           <br />
 
           {props.property.rop_case_id && (
