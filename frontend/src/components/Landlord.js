@@ -7,7 +7,7 @@ import Card from 'react-bootstrap/Card';
 import Col from 'react-bootstrap/Col';
 import Container from 'react-bootstrap/Container';
 import Row from 'react-bootstrap/Row';
-import { streetAddress } from '../address';
+import { mailingAddress, streetAddress } from '../address';
 import { getColorClassName } from '../grades';
 import CodeViolations from './CodeViolations';
 import CorrectPage from './CorrectPage';
@@ -135,10 +135,11 @@ function AliasesBlock(props) {
 }
 
 function LandlordDetailColumn(props) {
+    const address = mailingAddress(props.landlord.address);
     return (
         <Col sm className="landlord-info">
-          <span className="landlord-attribute">Address: </span>
-          <span className="font-handwritten">{props.landlord.address}</span><br/>
+          {address && <><span className="landlord-attribute">Address: </span>
+          <span className="font-handwritten">{address}</span><br/></>}
           <span className="landlord-attribute">Landlord Size: </span> 
           {props.landlord.unit_count === null
             ? <span className="font-handwritten">{getNoGradeReason(props.landlord)}</span>
@@ -207,9 +208,12 @@ function PropertyList(props) {
     return (
         <Col sm className={props.className}>
           <h5>Properties Owned By or Associated with {props.landlord.name}:</h5>
-          <ul className="list-group">
-          <PropertiesList properties={props.properties} />
-          </ul>
+          {props.properties.length > 0
+            ? <ul className="list-group"><PropertiesList properties={props.properties} /></ul>
+            : <p>
+                We have no current properties on file for this owner.
+                {props.landlord.unit_count_sold > 0 && " The units above are at properties they sold in the past year. They still count toward the grade."}
+              </p>}
         </Col>
     )
   }
@@ -220,7 +224,7 @@ export default function Landlord () {
     const [landlord, setLandlord] = React.useState(null)
     const [aliases, setAliases] = React.useState([])
     const [cityAverageStats, setCityAverageStats] = React.useState({})
-    const [properties, setProperties] = React.useState([])
+    const [properties, setProperties] = React.useState(null)
     const [unsafeUnfit, setUnsafeUnfit] = React.useState([])
     const [problem, setProblem] = React.useState(null)
 
@@ -253,7 +257,7 @@ export default function Landlord () {
     React.useEffect(() => {
         axios.get("/api/landlords/" + id + "/properties").then((response) => {
           setProperties(response.data);
-        });
+        }).catch(() => setProblem("failed"));
       }, []);
 
     React.useEffect(() => {
@@ -264,7 +268,7 @@ export default function Landlord () {
 
     if (problem === "missing") return <NotFound />;
     if (problem) return <LoadError />;
-    if (!landlord) return null;
+    if (!landlord || !properties) return null;
 
     if (landlord.is_private_owner) {
         return (
@@ -279,7 +283,7 @@ export default function Landlord () {
               <Row>
                 <PropertyList properties={properties} landlord={landlord} />
                 <Col sm>
-                  <MapWidget properties={properties} />
+                  {properties.length > 0 && <MapWidget properties={properties} />}
                 </Col>
               </Row>
               <CorrectPage name={landlord.name} />
@@ -307,7 +311,7 @@ export default function Landlord () {
               <Row className="landlord-columns">
                 <PropertyList className="landlord-properties" properties={properties} landlord={landlord} />
                 <Col sm>
-                  <MapWidget properties={properties} />
+                  {properties.length > 0 && <MapWidget properties={properties} />}
                   <CodeViolations
                     url={`/api/landlords/${id}/code_violations`}
                     hasHistory={landlord.has_ownership_history}

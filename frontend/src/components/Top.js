@@ -5,6 +5,7 @@ import axios from 'axios'
 import SortIcon from 'mdi-react/SortIcon'
 import SortAscendingIcon from 'mdi-react/SortAscendingIcon'
 import SortDescendingIcon from 'mdi-react/SortDescendingIcon'
+import { mailingAddress } from '../address'
 import ReactTablePagination from './ReactTablePagination'
 
 
@@ -78,10 +79,12 @@ export const USERS_COLUMNS = [
     {
         Header: "Name",
         accessor: "name",
-        Cell: props =><a href={"landlord/" + props.row.original.group_id}> {props.value} </a>    },
+        Cell: props =><a href={"/landlord/" + props.row.original.group_id}>{props.value}</a>    },
     {
         Header: "Address",
         accessor: "address",
+        hideOnPhone: true,
+        Cell: ({ value }) => mailingAddress(value)
     },
     {
         Header: "ID",
@@ -90,6 +93,7 @@ export const USERS_COLUMNS = [
     {
         Header: "Property Count",
         accessor: "property_count",
+        hideOnPhone: true,
         sortDescFirst: true
     },
     {
@@ -111,7 +115,10 @@ export const USERS_COLUMNS = [
         Header: "Grade",
         accessor: "grade",
         sortDescFirst: true,
-        Cell: ({ value, row }) => value || (row.original.unit_count_unclear ? "Unit count unclear in city records" : "No permitted units on file")
+        Cell: ({ value, row }) => value || <>
+            <span className="d-sm-none">None</span>
+            <span className="d-none d-sm-inline">{row.original.unit_count_unclear ? "Unit count unclear in city records" : "No permitted units on file"}</span>
+        </>
     },    
 ]
 
@@ -228,7 +235,7 @@ const DataTable = () => {
                             {headerGroups.map( (headerGroup) => (
                                 <tr {...headerGroup.getHeaderGroupProps()}>
                                     {headerGroup.headers.map( column => (
-                                        <th {...column.getHeaderProps(column.getSortByToggleProps())}>
+                                        <th {...column.getHeaderProps(column.getSortByToggleProps())} className={column.hideOnPhone && "hide-on-phone"}>
                                             {column.render('Header')}
                                             {column.isSorted ? <Sorting column={column} /> : ''}
                                         </th>
@@ -236,14 +243,14 @@ const DataTable = () => {
                                 </tr>
                             ))}
                         </thead>
-                        <tbody className="table table--bordered" {...getTableBodyProps()}>
+                        <tbody {...getTableBodyProps()}>
                             {page.map( row => {
                                 prepareRow(row);
                                 return (
                                     <tr {...row.getRowProps()}>
                                         {
                                             row.cells.map( cell => {
-                                                return <td {...cell.getCellProps()}><span>{cell.render('Cell')}</span></td>
+                                                return <td {...cell.getCellProps()} className={cell.column.hideOnPhone && "hide-on-phone"}><span>{cell.render('Cell')}</span></td>
                                             })
                                         }
                                     </tr>
@@ -307,7 +314,9 @@ const DataTable = () => {
 export default function Top() {    
 	return (
         <QueryClientProvider client={queryClient}>
-            <DataTable />
+            <div className="ranked-list font-typewriter">
+                <DataTable />
+            </div>
         </QueryClientProvider>
         )
 }
