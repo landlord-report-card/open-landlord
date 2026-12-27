@@ -1,12 +1,26 @@
-import { MapContainer, TileLayer, Popup, Marker } from 'react-leaflet'
+import React from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { MapContainer, TileLayer, Popup, Marker, useMap } from 'react-leaflet'
 import { streetAddress } from '../address';
+import icon from 'leaflet/dist/images/marker-icon.png';
+import iconShadow from 'leaflet/dist/images/marker-shadow.png';
+
+// Without the anchor, the pin's top left corner marks the spot instead of its tip.
+L.Marker.prototype.options.icon = L.icon({
+    iconUrl: icon,
+    shadowUrl: iconShadow,
+    iconSize: [25, 41],
+    iconAnchor: [12, 41],
+    popupAnchor: [1, -34],
+    shadowSize: [41, 41],
+});
 
 
-function MapMarkers(props) {
-    const withoutNullLat = props.properties.filter(v => v.latitude !== null);
+function MapMarkers({ properties }) {
     return (
       <>
-        {withoutNullLat.map(({latitude, longitude, id, address}) => (
+        {properties.map(({latitude, longitude, id, address}) => (
             <Marker key={id} position={[
                 latitude, 
                 longitude
@@ -23,14 +37,29 @@ function MapMarkers(props) {
 
 }
 
+// Moves the map so every pin shows. The pins can arrive after the map does.
+function ShowAllPins({ properties }) {
+    const map = useMap();
+    const positions = JSON.stringify(properties.map(({latitude, longitude}) => [latitude, longitude]));
+    React.useEffect(() => {
+        const pins = JSON.parse(positions);
+        if (!pins.length) return;
+        // A pin stands above its point, so it needs more room at the top.
+        map.fitBounds(pins, { paddingTopLeft: [20, 50], paddingBottomRight: [20, 20], maxZoom: 15, animate: false });
+    }, [map, positions]);
+    return null;
+}
+
 export function MapWidget(props) {
+    const onMap = props.properties.filter(v => v.latitude !== null);
     return (
         <MapContainer center={[42.6526, -73.7762]} zoom={13} scrollWheelZoom={false}>
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
-          <MapMarkers properties={props.properties}/>
+          <MapMarkers properties={onMap}/>
+          <ShowAllPins properties={onMap}/>
         </MapContainer>
     );
   }

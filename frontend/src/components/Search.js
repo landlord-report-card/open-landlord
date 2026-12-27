@@ -1,12 +1,3 @@
-import {
-  Table,
-  Header,
-  HeaderRow,
-  HeaderCell,
-  Body,
-  Row,
-  Cell,
-} from '@table-library/react-table-library/table';
 import React from 'react';
 import axios from "axios"
 import { fullAddress } from '../address';
@@ -48,42 +39,38 @@ export default function Search() {
         return () => { current = false; clearTimeout(timer); };
     }, [query]);
 
-    const data = {
-        nodes: results
-    };
-   
     return (
-    <div className="main">
-    <h1>Find your landlord</h1>
+    <div className="main font-typewriter">
+    <h1 className="font-handwritten">Find your landlord</h1>
     <p className="lead">Type in your address or landlord name.</p>
     <input className="form-control me-2" id="search" type="text" autoComplete="off" onChange={event => setQuery(event.target.value)} />
     <p className="mt-3" role="status">
       {status || (total > results.length && results.length > 0
         && `Showing the first ${results.length} of ${total} properties. Add a house number or more of the name to narrow it down.`)}
     </p>
-    <Table data={data}>
-      {(tableList) => (
-        <>
-            <Header>
-              <HeaderRow>
-                <HeaderCell>Property Address</HeaderCell>
-                <HeaderCell>Owner/Landlord Name</HeaderCell>
-                <HeaderCell>Also Known As</HeaderCell>
-              </HeaderRow>
-            </Header>
-
-              <Body>
-                {tableList.map((item) => (
-                  <Row key={item.id} item={item}>
-                    <Cell>{fullAddress(item.address)}</Cell>
-                    <Cell><a href={"/landlord/" + item.group_id}>{item.landlord?.name}</a></Cell>
-                    <Cell>{item.landlord?.aliases}</Cell>
-                  </Row>
-                ))}
-              </Body>
-        </>
-      )}
-    </Table>
+    {results.length > 0 && <table className="table search-results">
+      <thead>
+        <tr>
+          <th scope="col">Property Address</th>
+          <th scope="col">Owner/Landlord Name</th>
+          <th scope="col">Also Known As</th>
+        </tr>
+      </thead>
+      <tbody>
+        {results.map((item) => (
+          <tr key={item.id}>
+            <td className="search-address"><a href={"/property/" + item.id}>{fullAddress(item.address)}</a></td>
+            <td>
+              <span className="search-label">Owner: </span>
+              <a href={"/landlord/" + item.group_id}>{item.landlord?.name}</a>
+            </td>
+            <td className="search-aliases">
+              {item.landlord?.aliases && <><span className="search-label">Also known as: </span>{item.landlord.aliases}</>}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>}
     </div>
   );
 

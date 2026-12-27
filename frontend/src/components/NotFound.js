@@ -1,4 +1,5 @@
 import React from 'react';
+import { PageCard } from './PageCard';
 
 
 export default function NotFound() {
@@ -7,9 +8,8 @@ export default function NotFound() {
   }, []);
 
   return (
-    <div className="main">
-      <h2>We couldn’t find that page</h2>
+    <PageCard title="We couldn’t find that page">
       <p>The landlord or property may have moved when our records were updated. Try <a href="/">searching for the address or the name</a>.</p>
-    </div>
+    </PageCard>
   );
 }

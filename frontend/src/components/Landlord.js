@@ -1,8 +1,6 @@
 import { useParams } from 'react-router-dom'
 import axios from "axios"
 import React from "react"
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
 import { Accordion } from "react-bootstrap";
 import Alert from 'react-bootstrap/Alert';
 import Card from 'react-bootstrap/Card';
@@ -16,15 +14,6 @@ import CorrectPage from './CorrectPage';
 import LoadError from './LoadError';
 import NotFound from './NotFound';
 import { MapWidget } from './Maps';
-import icon from 'leaflet/dist/images/marker-icon.png';
-import iconShadow from 'leaflet/dist/images/marker-shadow.png';
-
-let DefaultIcon = L.icon({
-    iconUrl: icon,
-    shadowUrl: iconShadow
-});
-
-L.Marker.prototype.options.icon = DefaultIcon;
 
 const SMALL_LANDLORD = {"maxSize": 2, "sizeDetail": "Small (One or two units owned)", "gradeClassName": "green-grade"}
 const MEDIUM_LANDLORD = {"maxSize": 5, "sizeDetail": "Medium (Between 3 and 5 units owned)", "gradeClassName": "yellow-grade"}

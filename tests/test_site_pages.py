@@ -73,6 +73,20 @@ def test_search_counts_every_match_once(client):
 	assert get(client, "/api/search?query=").get_json() == []
 
 
+def test_search_puts_the_typed_address_first(client):
+	db.session.add(Landlord(name="STATE STREET LLC", group_id="big"))
+	db.session.add(Alias(name="441 STATE ST, LLC", group_id="big"))
+	for number, address in (("100", "100 CHESTNUT ST"), ("441", "441 N STATE ST"), ("441", "441 STATE ST"), ("5", "5 ELM ST")):
+		db.session.add(Property(parcel_id=address, house_number=number, address=address, group_id="big"))
+	db.session.commit()
+
+	def found(query):
+		return [row["address"] for row in get(client, "/api/search?query=" + query).get_json()]
+	assert found("441 State St") == ["441 STATE ST", "441 N STATE ST", "100 CHESTNUT ST", "5 ELM ST"]
+	assert found("441 state st&max_results=1") == ["441 STATE ST"]
+	assert found("state") == ["100 CHESTNUT ST", "441 N STATE ST", "441 STATE ST", "5 ELM ST"]
+
+
 def test_homeowner_page_hides_the_mailing_address(client, html):
 	add_homeowner()
 	for path in ("/api/landlords/home", "/api/landlords/home/grades"):

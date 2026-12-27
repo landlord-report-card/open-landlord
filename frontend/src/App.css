@@ -286,7 +286,7 @@ h5.warning {
 
 .action-accordion-body {
   font-weight: 400;
-  font-family: "Segoe UI",Roboto,"Helvetica Neue","Noto Sans","Liberation Sans",Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";
+  font-family: 'Courier', monospace;
 }
 
 
@@ -298,6 +298,114 @@ h5.warning {
 body > #root > div {
   height: 100%;
   min-height: 90vh;
+}
+
+
+/* Pages of text: About, FAQ, Take Action, Privacy and the error pages */
+
+.page-card {
+  margin-bottom: 1.5rem;
+}
+
+.page-card h1 {
+  margin: 0;
+  padding: .5rem 1rem;
+  font-size: 2rem;
+}
+
+/* Blue lines under the text. Every line, heading and gap in here is one --line tall, or the text drifts off them. */
+.ruled {
+  --line: 1.75rem;
+  padding: var(--line) 1.25rem;
+  line-height: var(--line);
+  background: repeating-linear-gradient(white, white calc(var(--line) - 1px), #9198e5 calc(var(--line) - 1px), #9198e5 var(--line));
+  background-position-y: -4px;
+}
+
+.ruled p, .ruled section, .ruled .accordion {
+  margin-bottom: var(--line);
+}
+
+.ruled > :last-child, .ruled section > :last-child, .card-topics .accordion:last-child {
+  margin-bottom: 0;
+}
+
+.ruled h2 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: var(--line);
+}
+
+.ruled a {
+  overflow-wrap: anywhere;
+}
+
+.ruled .accordion-item, .ruled .accordion-collapse, .ruled .accordion-button {
+  border: 0;
+  background-color: transparent;
+}
+
+.ruled .accordion-button:not(:focus-visible) {
+  box-shadow: none;
+}
+
+.ruled .accordion-body {
+  padding: 0;
+  font-family: 'Courier', monospace;
+}
+
+
+/* Keeps the arrow at the right edge. */
+.accordion-button h2, .accordion-button h5 {
+  flex: 1;
+}
+
+
+/* Search results. On phones each one is a block, so the address and owner show in full. */
+
+.search-results {
+  table-layout: fixed;
+}
+
+.search-results td {
+  overflow-wrap: break-word;
+}
+
+.search-results .search-aliases {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-label {
+  display: none;
+}
+
+@media (max-width: 575px) {
+  .search-label {
+    display: inline;
+  }
+  .search-results, .search-results tbody, .search-results tr, .search-results td {
+    display: block;
+  }
+  .search-results thead {
+    display: none;
+  }
+  .search-results tr {
+    padding: .75rem 0;
+    border-bottom: 1px solid #dee2e6;
+  }
+  .search-results td {
+    padding: .125rem 0;
+    border: 0;
+  }
+  .search-results .search-address {
+    font-weight: 700;
+  }
+  .search-results .search-aliases {
+    color: #6c757d;
+    font-size: .875rem;
+  }
 }
 
 
