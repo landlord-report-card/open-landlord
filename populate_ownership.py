@@ -47,7 +47,8 @@ def summarize(records, site_groups):
 
 def replace_ownership(records, filename):
 	db.session.query(Ownership).delete()
-	db.session.bulk_insert_mappings(Ownership, records)
+	# render_nulls keeps rows with and without empty fields in the same batches.
+	db.session.bulk_insert_mappings(Ownership, records, render_nulls=True)
 	sync_data_load_id_sequence(db.session)
 	db.session.add(DataLoad(
 		dataset="ownership",

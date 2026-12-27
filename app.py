@@ -25,6 +25,9 @@ app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
     # The scheduled jobs' logs are public. A failed save must not print the row, which can name a tenant.
     "hide_parameters": True,
 }
+# Send changed rows to Postgres in batches, not one at a time. The option is psycopg2's, and SQLite (the tests) rejects it.
+if app.config['SQLALCHEMY_DATABASE_URI'].startswith("postgresql"):
+    app.config['SQLALCHEMY_ENGINE_OPTIONS']["executemany_mode"] = "values_plus_batch"
 
 db.init_app(app)
 CORS(app)

@@ -106,6 +106,6 @@ OWNERSHIP_RECORDS_START = date(2017, 1, 1)
 # share of its units. False counts all of its units.
 UNITS_BY_SHARE_OF_YEAR = False
 # The date the site's own owner list (property and landlord tables) best agrees with. Used when
-# none of a property's owner names match the landlord the site lists. Only for a database that
-# populate_owners.py has never refreshed: after that, the date of the city list it loaded is used.
-SITE_OWNERS_AS_OF = date(2025, 3, 1)
+# none of a property's owner names match the landlord the site lists. Change it to the date of
+# the city list each time populate_owners.py loads a newer one.
+SITE_OWNERS_AS_OF = date(2026, 12, 26)
