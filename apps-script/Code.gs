@@ -7,12 +7,14 @@
  *                           Defaults to the account that owns the trigger.
  *   COURT_SENDER            Gmail "from:" filter for court emails. Default: nycourts.gov
  *   CALENDAR_REQUEST_EMAIL  Address the court emails calendars to. Shown in the weekly reminder.
- *   REMINDER_EMAILS         Comma-separated addresses for the Friday reminder and digest.
+ *   REMINDER_EMAILS         Comma-separated addresses for the Friday email, the daily
+ *                           reminders after it, and the "evictions added" confirmation.
  *                           Defaults to ALERT_EMAILS.
  *   SITE_URL                Default: https://www.albanylandlord.com (read by the watchdog)
  *
  * Triggers: getBlobs every 8 hours. Run installTriggers() once to add the daily
- * watchdog (checkDataFreshness) and the Friday email (weeklyEmail).
+ * watchdog (checkDataFreshness), the Friday email (weeklyEmail) and the daily
+ * reminder (remindIfCalendarsMissing).
  *
  * What happens to each court email:
  *   - Every PDF attachment is read (not just the first).
@@ -39,6 +41,9 @@ const BUSY_COUNTS_PROP = "DRIVE_BUSY_COUNTS";  // managed by the script
 const MAX_BUSY_RUNS = 3; // after this many runs where Drive keeps failing on one email, alert
 const LAST_NEW_CASE_PROP = "LAST_NEW_CASE_AT";        // managed by the script
 const DIGEST_COUNT_PROP = "NEW_CASES_SINCE_DIGEST";   // managed by the script
+const WEEK_CALENDARS_PROP = "THIS_WEEKS_CALENDARS";   // managed by the script
+const REMINDING_WEEK_PROP = "REMINDING_FOR_WEEK";     // managed by the script
+const CALENDARS_PER_WEEK = 2; // the Civil part and the Courtroom Calendar part
 
 // ─── Entry point ────────────────────────────────────────────────────────────
 
@@ -65,6 +70,7 @@ function processInbox_() {
   const threads = GmailApp.search(`in:inbox has:attachment from:(${sender})`, 0, MAX_THREADS_PER_RUN);
   const problems = [];   // for the alert email
   const newCases = [];   // { caseId, petitioner, date } only, for the Matches step
+  const week = loadWeek_();
   let outOfTime = false;
 
   for (const thread of threads) {
@@ -77,6 +83,7 @@ function processInbox_() {
       if (!pdfs.length) continue;
 
       const messageProblems = [];
+      week.unreadable = week.unreadable.filter(id => id !== message.getId()); // being read again now
       for (const attachment of pdfs) {
         if (Date.now() - startedAt > TIME_BUDGET_MS) { outOfTime = true; break; }
 
@@ -86,6 +93,7 @@ function processInbox_() {
           Logger.log(`${name}: ${result.ltCases} LT cases (${result.added} new, ${result.otherCases} other case lines)`);
           if (result.problem) messageProblems.push(`${name}: ${result.problem}`);
           newCases.push(...result.newRows);
+          recordCalendar_(week, message, result);
         } catch (e) {
           const id = message.getId();
           if (isTransientDriveError_(e) && (busyCounts[id] || 0) + 1 < MAX_BUSY_RUNS) {
@@ -98,6 +106,7 @@ function processInbox_() {
           const size = Math.round(attachment.getSize() / 1024);
           messageProblems.push(`${name} (${size} KB): error: ${e.message}` +
             (isTransientDriveError_(e) ? ` (failed on ${MAX_BUSY_RUNS} runs in a row)` : ""));
+          recordCalendar_(week, message, null);
         }
         Utilities.sleep(OCR_PAUSE_MS);
       }
@@ -142,7 +151,9 @@ function processInbox_() {
         details: ["Could not add new landlords to Matches: " + e.message] });
     }
   }
+  saveWeek_(week);
   if (problems.length) sendAlert_(problems);
+  confirmWeekIfComplete_(week);
   if (outOfTime) Logger.log("Stopped early (time limit or Drive busy). Remaining emails stay in the inbox for the next run.");
 }
 
@@ -158,8 +169,8 @@ function retryFailed() {
 
 /**
  * OCRs one PDF, appends new LT cases to Log, and reports what it found.
- * Returns { ltCases, added, otherCases, problem, newRows } where newRows holds
- * { caseId, petitioner, date } only (no tenant names).
+ * Returns { ltCases, added, otherCases, problem, newRows, calendarKey } where newRows
+ * holds { caseId, petitioner, date } only (no tenant names).
  */
 function logEvictions(blob) {
   const text = attachmentToText_(blob);
@@ -177,7 +188,11 @@ function logEvictions(blob) {
     newRows.push({ caseId: c.caseId, petitioner: c.petitioner, date: c.date });
   }
 
-  return { ltCases: parsed.cases.length, added: newRows.length, otherCases: parsed.otherCaseLines, problem, newRows };
+  // The same calendar requested twice gives the same key, so it isn't counted as both parts.
+  const ids = parsed.cases.map(c => c.caseId).sort();
+  const calendarKey = ids.length ? `${ids.length} cases, ${ids[0]} to ${ids[ids.length - 1]}` : "";
+
+  return { ltCases: parsed.cases.length, added: newRows.length, otherCases: parsed.otherCaseLines, problem, newRows, calendarKey };
 }
 
 /** Pure: turns OCR text into LT cases. No Apps Script services used. */
@@ -410,15 +425,17 @@ const DATASET_NAMES = { evictions: "Evictions", code_cases: "Code cases" };
 const NO_NEW_CASES_ALERT_DAYS = 14;
 const DAY_MS = 24 * 3600 * 1000;
 
-/** Run once by hand. Adds the daily watchdog and the Friday email, replacing earlier copies. */
+/** Run once by hand. Adds the watchdog, the Friday email and the daily reminder, replacing earlier copies. */
 function installTriggers() {
-  const handlers = ["checkDataFreshness", "weeklyEmail"];
+  const handlers = ["checkDataFreshness", "weeklyEmail", "remindIfCalendarsMissing"];
   ScriptApp.getProjectTriggers()
     .filter(t => handlers.includes(t.getHandlerFunction()))
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger("checkDataFreshness").timeBased().everyDays(1).atHour(9).create();
   ScriptApp.newTrigger("weeklyEmail").timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(8).create();
-  Logger.log("Installed: checkDataFreshness daily at 9 AM, weeklyEmail on Fridays at 8 AM (script time zone).");
+  ScriptApp.newTrigger("remindIfCalendarsMissing").timeBased().everyDays(1).atHour(8).create();
+  Logger.log("Installed: checkDataFreshness daily at 9 AM, weeklyEmail on Fridays at 8 AM, " +
+    "remindIfCalendarsMissing daily at 8 AM (script time zone).");
 }
 
 /** Daily: emails ALERT_EMAILS when the site's data or the court emails have gone quiet. */
@@ -465,26 +482,19 @@ function checkDataFreshness() {
 /** Fridays: the court calendar request reminder, plus a short digest. Landlord names only. */
 function weeklyEmail() {
   const props = PropertiesService.getScriptProperties();
-  const to = props.getProperty("REMINDER_EMAILS") || alertRecipients_();
+  const to = reminderRecipients_();
   const tz = Session.getScriptTimeZone();
-  const fmt = d => Utilities.formatDate(d, tz, "MM/dd/yyyy");
-  const from = new Date(Date.now() - 7 * DAY_MS);
-  const until = new Date(Date.now() + 14 * DAY_MS);
-  const requestEmail = props.getProperty("CALENDAR_REQUEST_EMAIL") || "(set CALENDAR_REQUEST_EMAIL)";
+  const thisWeek = weekOf_(new Date());
+  // Only a Friday run starts the reminders, so a test run on another day doesn't.
+  if (localDay_(new Date()) === thisWeek) props.setProperty(REMINDING_WEEK_PROP, thisWeek);
 
   const body = [
     "1. REQUEST THIS WEEK'S COURT CALENDARS (about a minute)",
     "",
-    "Open https://iapps.courts.state.ny.us/webcivilLocal/LCCalendarSearch and submit it twice,",
-    "once for each part:",
-    "    Court:        Albany City Court",
-    "    Part:         the Civil part, then the Courtroom Calendar part",
-    `    From:         ${fmt(from)}`,
-    `    To:           ${fmt(until)}`,
-    "    Sort by:      Index number",
-    "    Output:       Email",
-    `    Email:        ${requestEmail}`,
-    "Solve the CAPTCHA and submit. The script logs the PDFs when they arrive.",
+    ...calendarRequestSteps_(thisWeek),
+    "",
+    "You'll get a confirmation once both calendars are in. If they aren't, a reminder comes",
+    "every morning from Saturday until they are.",
     "",
     "2. THIS WEEK'S DIGEST",
     "",
@@ -515,6 +525,157 @@ function weeklyEmail() {
 
   MailApp.sendEmail({ to: to, subject: "Landlord Report Card: request court calendars + weekly digest", body: body.join("\n") });
   props.setProperty(DIGEST_COUNT_PROP, "0");
+}
+
+// ─── This week's calendars: confirmation and daily reminders ─────────────────
+//
+// A week runs Friday to Thursday and is named by its Friday, e.g. "2026-12-25".
+// It is done when both calendars requested that week have been read, even if they
+// held no new cases.
+
+/** The calendar day in the script's time zone, as yyyy-MM-dd. */
+function localDay_(date) {
+  return Utilities.formatDate(date, Session.getScriptTimeZone(), "yyyy-MM-dd");
+}
+
+/** The Friday that starts the week this date falls in, as yyyy-MM-dd. */
+function weekOf_(date) {
+  const day = localDay_(date);
+  const daysSinceFriday = (new Date(day + "T12:00:00Z").getUTCDay() + 2) % 7;
+  return addDays_(day, -daysSinceFriday);
+}
+
+function addDays_(day, n) {
+  return new Date(new Date(day + "T12:00:00Z").getTime() + n * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** This week's record: { week, calendars: { key: { cases, added } }, unreadable: [message IDs], confirmed }. */
+function loadWeek_() {
+  const current = weekOf_(new Date());
+  const saved = JSON.parse(PropertiesService.getScriptProperties().getProperty(WEEK_CALENDARS_PROP) || "null");
+  return saved && saved.week === current ? saved : { week: current, calendars: {}, unreadable: [], confirmed: false };
+}
+
+function saveWeek_(week) {
+  PropertiesService.getScriptProperties().setProperty(WEEK_CALENDARS_PROP, JSON.stringify(week));
+}
+
+/** Notes one PDF from this week's court emails. Pass a null result when reading it failed. */
+function recordCalendar_(week, message, result) {
+  if (weekOf_(message.getDate()) !== week.week) return;
+  const id = message.getId();
+  // Any case line, landlord-tenant or not, means a calendar arrived and was read.
+  if (!result || !(result.ltCases || result.otherCases)) {
+    if (!week.unreadable.includes(id)) week.unreadable.push(id);
+    return;
+  }
+  const key = result.calendarKey || id;
+  // Keep the first reading: reading the same PDF again finds no new cases.
+  if (!week.calendars[key]) week.calendars[key] = { cases: result.ltCases, added: result.added };
+}
+
+function calendarsIn_(week) {
+  return Object.keys(week.calendars).length;
+}
+
+/** Emails REMINDER_EMAILS once, when the week's calendars have all been read. */
+function confirmWeekIfComplete_(week) {
+  if (week.confirmed || calendarsIn_(week) < CALENDARS_PER_WEEK) return;
+  const read = Object.values(week.calendars);
+  const added = read.reduce((sum, c) => sum + c.added, 0);
+  const cases = read.reduce((sum, c) => sum + c.cases, 0);
+
+  MailApp.sendEmail({
+    to: reminderRecipients_(),
+    subject: added
+      ? `Landlord Report Card: this week's evictions are in (${added} new)`
+      : "Landlord Report Card: this week's calendars are in, no new evictions",
+    body: [
+      "This week's court calendars have been read. Nobody else needs to request them.",
+      "",
+      `Calendars read:        ${read.length}`,
+      `Eviction cases listed: ${cases}`,
+      `New cases added:       ${added}`,
+      "",
+      added
+        ? "The new cases are in the Evictions Logger and go to the site with its next daily load."
+        : "Every case listed was already in the Evictions Logger.",
+      "The next request email comes on Friday."
+    ].join("\n")
+  });
+  week.confirmed = true;
+  saveWeek_(week);
+}
+
+/** Daily: from Saturday until the week's calendars are in, reminds REMINDER_EMAILS to request them. */
+function remindIfCalendarsMissing() {
+  const today = localDay_(new Date());
+  const thisWeek = weekOf_(new Date());
+  if (today === thisWeek) return; // Friday: weeklyEmail does the asking
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(REMINDING_WEEK_PROP) !== thisWeek) { Logger.log("No reminders are on for this week."); return; }
+
+  // Read anything that arrived since the last 8-hourly run, so nobody is asked for what's already here.
+  try {
+    getBlobs();
+  } catch (e) {
+    Logger.log("Could not check for new court emails first: " + e.message);
+  }
+  const week = loadWeek_();
+  const count = calendarsIn_(week);
+  if (count >= CALENDARS_PER_WEEK) { Logger.log("This week's calendars are in."); return; }
+
+  const body = [];
+  if (count) {
+    body.push(`Only ${count} of this week's ${CALENDARS_PER_WEEK} court calendars has arrived. Please request both parts again:`,
+      "a calendar that comes in twice does no harm.");
+  } else {
+    body.push("This week's court calendars haven't come in yet, so no new evictions have been added.",
+      "It takes about a minute, and whoever gets to it first can do it.");
+  }
+  if (week.unreadable.length) {
+    body.push("", `${week.unreadable.length} court email(s) did arrive this week but could not be read. A separate alert has the`,
+      "details. If a new request fails the same way, the script needs fixing.");
+  }
+  body.push("", ...calendarRequestSteps_(thisWeek), "",
+    "If you requested them in the last few hours, you can ignore this.",
+    "This reminder repeats every morning until both calendars are in.");
+
+  MailApp.sendEmail({
+    to: reminderRecipients_(),
+    subject: count
+      ? `Reminder: ${count} of ${CALENDARS_PER_WEEK} court calendars in, please request them again`
+      : "Reminder: this week's court calendars still need to be requested",
+    body: body.join("\n")
+  });
+}
+
+/** Run by hand to skip the rest of this week's reminders, for example when the court is closed. */
+function stopRemindersThisWeek() {
+  PropertiesService.getScriptProperties().deleteProperty(REMINDING_WEEK_PROP);
+  Logger.log("No more reminders until the next Friday email.");
+}
+
+/** How to fill in the court's form. The dates start a week before the given Friday. */
+function calendarRequestSteps_(friday) {
+  const requestEmail = PropertiesService.getScriptProperties().getProperty("CALENDAR_REQUEST_EMAIL") || "(set CALENDAR_REQUEST_EMAIL)";
+  const fmt = day => { const [y, m, d] = day.split("-"); return `${m}/${d}/${y}`; };
+  return [
+    "Open https://iapps.courts.state.ny.us/webcivilLocal/LCCalendarSearch and submit it twice,",
+    "once for each part:",
+    "    Court:        Albany City Court",
+    "    Part:         the Civil part, then the Courtroom Calendar part",
+    `    From:         ${fmt(addDays_(friday, -7))}`,
+    `    To:           ${fmt(addDays_(localDay_(new Date()), 14))}`,
+    "    Sort by:      Index number",
+    "    Output:       Email",
+    `    Email:        ${requestEmail}`,
+    "Solve the CAPTCHA and submit. The script logs the PDFs when they arrive.",
+  ];
+}
+
+function reminderRecipients_() {
+  return PropertiesService.getScriptProperties().getProperty("REMINDER_EMAILS") || alertRecipients_();
 }
 
 /** Reads Export Log (case ID, landlord, date, matched owner) and Matches. Never reads Log. */
