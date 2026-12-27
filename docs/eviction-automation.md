@@ -56,6 +56,14 @@ In the repository, open **Settings**, then **Secrets and variables**, then **Act
 
 To test it, run `weeklyEmail` and `checkDataFreshness` by hand once.
 
+### Importing approved matches
+
+In the Logger sheet, choose **Evictions Logger**, then **Import matches…**, and pick the CSV. The box lists every change before anything is saved. **Update** then writes `Confirmed owner` and `Status` in `Matches` for the match keys in the file, and touches nothing else.
+
+- The file needs the columns `Match key`, `Landlord name`, `Confirmed owner` and `Status`. Other columns are ignored.
+- Importing the same file twice does no harm. Names that aren't in `Matches` are listed and skipped.
+- Right after installing a script version that adds this menu, open it once in the trigger account and approve the new permission, so the scheduled jobs keep running.
+
 ### Confirmation and reminder emails
 
 These go to `REMINDER_EMAILS`. A week runs from Friday to Thursday, and it's done when both calendars (the Civil part and the Courtroom Calendar part) have been read, even if they held no new cases.

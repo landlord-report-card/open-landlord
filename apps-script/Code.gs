@@ -16,6 +16,9 @@
  * watchdog (checkDataFreshness), the Friday email (weeklyEmail) and the daily
  * reminder (remindIfCalendarsMissing).
  *
+ * The sheet's "Evictions Logger" menu has "Import matches…", which fills in Confirmed
+ * owner and Status on the Matches tab from a CSV of approved matches.
+ *
  * What happens to each court email:
  *   - Every PDF attachment is read (not just the first).
  *   - All PDFs OK      → thread labelled court-pdf-logged and archived.
@@ -417,6 +420,201 @@ function addNewLandlordsToMatches_(newCases) {
   }
   return rows.length;
 }
+
+// ─── Matches: import a file of approved matches ──────────────────────────────
+
+/** Adds the "Evictions Logger" menu each time the sheet is opened. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu("Evictions Logger")
+    .addItem("Import matches…", "showMatchImport")
+    .addToUi();
+}
+
+/** Opens the box where a person picks the CSV, checks the changes, then saves them. */
+function showMatchImport() {
+  const page = HtmlService.createHtmlOutput(MATCH_IMPORT_HTML).setWidth(760).setHeight(520);
+  SpreadsheetApp.getUi().showModalDialog(page, "Import matches");
+}
+
+/** Called by the import box. Returns what the file would change, without writing. */
+function previewMatchImport(csvText) {
+  return planMatchImport_(matchesSheet_(), readMatchFile_(csvText));
+}
+
+/**
+ * Called by the import box. Writes Confirmed owner and Status for each match key in
+ * the file, and nothing else. Importing the same file again changes nothing.
+ */
+function applyMatchImport(csvText) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error("The script is reading court emails right now. Try again in a few minutes.");
+  try {
+    const sheet = matchesSheet_();
+    const plan = planMatchImport_(sheet, readMatchFile_(csvText));
+    plan.changes.forEach(c => sheet.getRange(c.row, 3, 1, 2).setValues([[c.newOwner, c.newStatus]]));
+    SpreadsheetApp.flush();
+    return plan;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function matchesSheet_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MATCHES_SHEET);
+  if (!sheet) throw new Error(`There is no "${MATCHES_SHEET}" tab.`);
+  return sheet;
+}
+
+/** Turns the CSV into [{ key, name, owner, status }]. Throws if any row can't be trusted. */
+function readMatchFile_(csvText) {
+  const [header, ...lines] = Utilities.parseCsv(String(csvText || "").replace(/^\uFEFF/, ""));
+  const column = name => {
+    const i = (header || []).findIndex(h => h.trim().toLowerCase() === name.toLowerCase());
+    if (i < 0) throw new Error(`This file has no "${name}" column, so it isn't a matches file.`);
+    return i;
+  };
+  const [keyCol, nameCol, ownerCol, statusCol] = ["Match key", "Landlord name", "Confirmed owner", "Status"].map(column);
+
+  const byKey = new Map();
+  lines.forEach((line, i) => {
+    if (line.every(cell => !cell.trim())) return;
+    const cell = col => String(line[col] || "").trim();
+    const entry = { key: matchKey_(cell(keyCol)), name: cell(nameCol), owner: cell(ownerCol), status: cell(statusCol) };
+    const where = `Entry ${i + 1} of the file (${entry.name || entry.key || "no name"})`;
+    if (!entry.key || !entry.owner || !entry.status) throw new Error(`${where} is missing its match key, confirmed owner or status.`);
+    // A leading = or + would turn into a formula in the sheet.
+    if (/^[=+]/.test(entry.owner) || /^[=+]/.test(entry.status)) throw new Error(`${where} starts with = or +, which the sheet would read as a formula.`);
+    const earlier = byKey.get(entry.key);
+    if (earlier && (earlier.owner !== entry.owner || earlier.status !== entry.status)) {
+      throw new Error(`${where} is in the file twice with different answers.`);
+    }
+    byKey.set(entry.key, entry);
+  });
+  if (!byKey.size) throw new Error("This file has no matches in it.");
+  return [...byKey.values()];
+}
+
+/** Compares the file with the tab. Every row with a listed key is included, as the key may repeat. */
+function planMatchImport_(sheet, entries) {
+  const rowsByKey = new Map();
+  sheet.getRange(1, 1, sheet.getLastRow(), 4).getValues().forEach((values, i) => {
+    const key = matchKey_(values[0]);
+    if (i === 0 || !key) return;
+    if (!rowsByKey.has(key)) rowsByKey.set(key, []);
+    rowsByKey.get(key).push({ row: i + 1, owner: String(values[2]), status: String(values[3]) });
+  });
+
+  const changes = [], same = [], missing = [];
+  for (const e of entries) {
+    const rows = rowsByKey.get(e.key);
+    if (!rows) { missing.push(e.name || e.key); continue; }
+    const different = rows.filter(r => r.owner !== e.owner || r.status !== e.status);
+    if (!different.length) same.push(e.name || e.key);
+    different.forEach(r => changes.push({ row: r.row, name: e.name || e.key,
+      oldOwner: r.owner, oldStatus: r.status, newOwner: e.owner, newStatus: e.status }));
+  }
+  return { changes, same, missing };
+}
+
+// The import box. Names are only ever set as text, never as HTML.
+const MATCH_IMPORT_HTML = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 14px Arial, sans-serif; color: #202124; margin: 0; }
+  #list { max-height: 330px; overflow: auto; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid #dadce0; }
+  th { position: sticky; top: 0; background: #f1f3f4; }
+  .replaced { color: #a50e0e; font-weight: bold; }
+  .error { color: #a50e0e; }
+  button { font: inherit; padding: 8px 16px; }
+</style>
+</head>
+<body>
+<label>Matches file (CSV): <input type="file" id="file" accept=".csv,text/csv"></label>
+<p id="message" role="status">Choose a file. You'll see every change before anything is saved.</p>
+<div id="list"></div>
+<button id="save" hidden></button>
+<script>
+  var csv = "";
+  var byId = function (id) { return document.getElementById(id); };
+
+  function say(text, isError) {
+    byId("message").textContent = text;
+    byId("message").className = isError ? "error" : "";
+  }
+  function count(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  function fail(error) {
+    byId("save").hidden = true;
+    byId("file").disabled = false;
+    byId("file").value = ""; // so the same file can be picked again
+    byId("list").textContent = "";
+    say(error.message, true);
+  }
+  function leftovers(plan) {
+    var text = "";
+    if (plan.same.length) text += " " + count(plan.same.length, "name already has", "names already have") + " this answer.";
+    if (plan.missing.length) text += " Not in the Matches tab, so skipped: " + plan.missing.join("; ");
+    return text;
+  }
+  function addRow(table, tag, texts) {
+    var tr = table.insertRow();
+    return texts.map(function (text) {
+      var cell = document.createElement(tag);
+      cell.textContent = text;
+      tr.appendChild(cell);
+      return cell;
+    });
+  }
+  function showPlan(plan) {
+    byId("file").disabled = false;
+    if (!plan.changes.length) { say("Nothing to change." + leftovers(plan)); return; }
+    say(count(plan.changes.length, "row", "rows") + " will change." + leftovers(plan));
+    var table = document.createElement("table");
+    addRow(table, "th", ["Landlord", "Now", "Will be"]);
+    plan.changes.forEach(function (c) {
+      var cells = addRow(table, "td", [c.name,
+        (c.oldOwner || "No owner") + " (" + (c.oldStatus || "no status") + ")",
+        c.newOwner + " (" + c.newStatus + ")"]);
+      if (c.oldOwner && c.oldOwner !== c.newOwner) cells[1].className = "replaced";
+    });
+    byId("list").appendChild(table);
+    byId("save").textContent = "Update " + count(plan.changes.length, "row", "rows");
+    byId("save").hidden = false;
+  }
+
+  byId("file").addEventListener("change", function () {
+    var file = byId("file").files[0];
+    byId("list").textContent = "";
+    byId("save").hidden = true;
+    if (!file) return;
+    say("Checking the file…");
+    byId("file").disabled = true;
+    var reader = new FileReader();
+    reader.onerror = function () { fail({ message: "The file could not be read." }); };
+    reader.onload = function () {
+      csv = reader.result;
+      google.script.run.withSuccessHandler(showPlan).withFailureHandler(fail).previewMatchImport(csv);
+    };
+    reader.readAsText(file);
+  });
+
+  byId("save").addEventListener("click", function () {
+    byId("save").hidden = true;
+    byId("file").disabled = true;
+    say("Saving…");
+    google.script.run.withSuccessHandler(function (plan) {
+      byId("file").disabled = false;
+      byId("file").value = "";
+      byId("list").textContent = "";
+      say("Done, you can close this box. Updated " + count(plan.changes.length, "row", "rows") + "." + leftovers(plan));
+    }).withFailureHandler(fail).applyMatchImport(csv);
+  });
+</script>
+</body>
+</html>`;
 
 // ─── Watchdog, weekly reminder and digest ───────────────────────────────────
 
