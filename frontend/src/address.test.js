@@ -36,8 +36,8 @@ test("the full address keeps the city and ZIP code", () => {
 
 test.each([
   ["200 S Pearl St, Albany, NY 12202", "200 S Pearl St, Albany, NY 12202"],
-  ["6632, Albany, NY 12206", "Albany, NY 12206"],
-  ["11-600, Albany, NY 12211", "Albany, NY 12211"],
+  ["6632, Albany, NY 12206", "PO Box 6632, Albany, NY 12206"],
+  ["11-600, Albany, NY 12211", "PO Box 11-600, Albany, NY 12211"],
   [". ., . .....", ""],
   [null, ""],
 ])("shows the mailing address %s", (address, shown) => {

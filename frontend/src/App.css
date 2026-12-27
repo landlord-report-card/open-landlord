@@ -369,6 +369,16 @@ body > #root > div {
 }
 
 
+/* The ways to report a mistake, at the bottom of landlord and property pages */
+
+.correct-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem 1.25rem;
+}
+
+
 /* The ranked list */
 
 .ranked-list .pagination {

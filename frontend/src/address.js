@@ -44,10 +44,9 @@ export function fullAddress(address) {
   return streetAddress(address) + (city ? city[0] : "");
 }
 
-// An owner's mailing address. The city leaves "PO Box" off some, as in "6632, Albany, NY 12206". A number
-// alone reads like half a street address, so this shows only the city. Blank when there is nothing to show.
+// An owner's mailing address. The city leaves "PO Box" off, as in "6632, Albany, NY 12206". State tax records
+// show that a number with no street is a box. Blank when there is nothing to show.
 export function mailingAddress(address) {
-  const [street, ...rest] = (address || "").split(", ");
-  if (/[a-z]/i.test(street)) return address;
-  return /[a-z]/i.test(rest.join("")) ? rest.join(", ") : "";
+  if (/^\d[\d-]*, /.test(address || "")) return "PO Box " + address;
+  return /[a-z]/i.test(address || "") ? address : "";
 }
