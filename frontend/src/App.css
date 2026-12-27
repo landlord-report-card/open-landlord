@@ -301,6 +301,54 @@ body > #root > div {
 }
 
 
+/* Search results. On phones each one is a block, so the address and owner show in full. */
+
+.search-results {
+  table-layout: fixed;
+}
+
+.search-results td {
+  overflow-wrap: break-word;
+}
+
+.search-results .search-aliases {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-label {
+  display: none;
+}
+
+@media (max-width: 575px) {
+  .search-label {
+    display: inline;
+  }
+  .search-results, .search-results tbody, .search-results tr, .search-results td {
+    display: block;
+  }
+  .search-results thead {
+    display: none;
+  }
+  .search-results tr {
+    padding: .75rem 0;
+    border-bottom: 1px solid #dee2e6;
+  }
+  .search-results td {
+    padding: .125rem 0;
+    border: 0;
+  }
+  .search-results .search-address {
+    font-weight: 700;
+  }
+  .search-results .search-aliases {
+    color: #6c757d;
+    font-size: .875rem;
+  }
+}
+
+
 /* Code violations on the landlord and property pages */
 
 /* Change this one number to split the landlord page differently. The map and violations get the rest. */
