@@ -8,7 +8,7 @@ export function PageCard({ title, children }) {
     <Card className="page-card font-typewriter">
       <Card.Body>
         <h1 className="title-row text-center font-handwritten">{title}</h1>
-        {children}
+        <div className="ruled">{children}</div>
       </Card.Body>
     </Card>
   );

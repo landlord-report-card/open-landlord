@@ -313,40 +313,47 @@ body > #root > div {
   font-size: 2rem;
 }
 
-.page-card .card-body > p, .page-card section {
-  margin: 0;
-  padding: .875rem 1.25rem;
+/* Blue lines under the text. Every line, heading and gap in here is one --line tall, or the text drifts off them. */
+.ruled {
+  --line: 1.75rem;
+  padding: var(--line) 1.25rem;
+  line-height: var(--line);
+  background: repeating-linear-gradient(white, white calc(var(--line) - 1px), #9198e5 calc(var(--line) - 1px), #9198e5 var(--line));
+  background-position-y: -4px;
 }
 
-.page-card section + section {
-  border-top: 1px solid #9198e5;
+.ruled p, .ruled section, .ruled .accordion {
+  margin-bottom: var(--line);
 }
 
-.page-card h2 {
-  margin-bottom: .375rem;
-  font-size: 1.5rem;
-}
-
-.page-card section > p:last-child {
+.ruled > :last-child, .ruled section > :last-child, .card-topics .accordion:last-child {
   margin-bottom: 0;
 }
 
-.page-card a {
+.ruled h2 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: var(--line);
+}
+
+.ruled a {
   overflow-wrap: anywhere;
 }
 
-.card-topics .accordion {
-  padding: .75rem 1.25rem;
-  border-top: 1px solid #9198e5;
+.ruled .accordion-item, .ruled .accordion-collapse, .ruled .accordion-button {
+  border: 0;
+  background-color: transparent;
 }
 
-.card-topics h2 {
-  margin: 0;
+.ruled .accordion-button:not(:focus-visible) {
+  box-shadow: none;
 }
 
-.card-topics .accordion-body {
-  padding: .75rem 0 0;
+.ruled .accordion-body {
+  padding: 0;
+  font-family: 'Courier', monospace;
 }
+
 
 /* Keeps the arrow at the right edge. */
 .accordion-button h2, .accordion-button h5 {
