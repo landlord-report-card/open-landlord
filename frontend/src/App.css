@@ -17,9 +17,6 @@
   .card{
     background-position-y:  48px;
   }
-  .landlord-attribute {
-    line-height: 1.9;
-  }
   h5.warning {
     font-size: 1.2rem;
   }
@@ -78,23 +75,41 @@
  height: 36px;
 }
 
+/* Blue lines under the text. Every line, heading and gap on them is one --line tall, or the text drifts off. */
+.card-lines, .ruled {
+  --line: 1.75rem;
+  line-height: var(--line);
+  background: repeating-linear-gradient(white, white calc(var(--line) - 1px), #9198e5 calc(var(--line) - 1px), #9198e5 var(--line));
+  background-position-y: -4px;
+}
+
 .card-lines{
-    background: repeating-linear-gradient(white, white 25px, #9198e5 26px, #9198e5 27px);
     --bs-card-spacer-x: .75rem;
-    min-height: 13rem;
+    min-height: calc(7 * var(--line));
     margin-left: auto;
     margin-right: auto;
-    background-position-y: -5px;
 }
 
-.landlord-info{
-  line-height:1.6561rem ;
- 
+/* Two fonts share these lines. Only the column sets the line height, so the mix can't make a line taller. */
+.landlord-info span, .property-info span, .property-info a {
+  line-height: 0;
 }
 
-.landlord-grades h2{
-  line-height: 1.1;
+.landlord-grades .accordion-header, .landlord-grades .accordion-button {
+  height: var(--line);
+  line-height: var(--line);
+}
 
+.landlord-grades .accordion-item {
+  border: 0;
+}
+
+.landlord-grades .accordion-collapse {
+  background-color: transparent;
+}
+
+.landlord-grades .accordion-body {
+  padding: 0 1.25rem;
 }
 
 .grade-value {
@@ -125,7 +140,6 @@
 
 .landlord-attribute{
   font-weight: 700;
-  line-height: 1.7;
 }
 
 .font-handwritten{
@@ -236,13 +250,12 @@ h5.warning {
 }
 
 #property-card {
-  line-height: 1.68rem;
   min-height: 25rem;
   font-family: 'Schoolbell', cursive;
   font-weight: 700;
 }
 #property-card .card-lines{
-  min-height: 21rem;
+  min-height: calc(12 * var(--line));
 }
 
 #property-card span{
@@ -313,13 +326,8 @@ body > #root > div {
   font-size: 2rem;
 }
 
-/* Blue lines under the text. Every line, heading and gap in here is one --line tall, or the text drifts off them. */
 .ruled {
-  --line: 1.75rem;
   padding: var(--line) 1.25rem;
-  line-height: var(--line);
-  background: repeating-linear-gradient(white, white calc(var(--line) - 1px), #9198e5 calc(var(--line) - 1px), #9198e5 var(--line));
-  background-position-y: -4px;
 }
 
 .ruled p, .ruled section, .ruled .accordion {
@@ -358,6 +366,37 @@ body > #root > div {
 /* Keeps the arrow at the right edge. */
 .accordion-button h2, .accordion-button h5 {
   flex: 1;
+}
+
+
+/* The ways to report a mistake, at the bottom of landlord and property pages */
+
+.correct-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem 1.25rem;
+}
+
+
+/* The ranked list */
+
+.ranked-list .pagination {
+  flex-wrap: wrap;
+  gap: .5rem 0;
+  align-items: center;
+}
+
+@media (max-width: 575px) {
+  .ranked-list .hide-on-phone {
+    display: none;
+  }
+  .ranked-list .table {
+    font-size: .75rem;
+  }
+  .ranked-list .table th, .ranked-list .table td {
+    padding: .5rem .25rem;
+  }
 }
 
 

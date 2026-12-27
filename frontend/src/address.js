@@ -43,3 +43,10 @@ export function fullAddress(address) {
   const city = (address || "").match(/, Albany\b.*$/i);
   return streetAddress(address) + (city ? city[0] : "");
 }
+
+// An owner's mailing address. The city leaves "PO Box" off, as in "6632, Albany, NY 12206". State tax records
+// show that a number with no street is a box. Blank when there is nothing to show.
+export function mailingAddress(address) {
+  if (/^\d[\d-]*, /.test(address || "")) return "PO Box " + address;
+  return /[a-z]/i.test(address || "") ? address : "";
+}

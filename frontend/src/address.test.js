@@ -1,4 +1,4 @@
-import { fullAddress, streetAddress } from './address';
+import { fullAddress, mailingAddress, streetAddress } from './address';
 
 test.each([
   ["123 N LAKE AVE - 123 N Lake Ave, Albany, NY, 12206", "123 N Lake Ave"],
@@ -32,4 +32,14 @@ test.each([
 test("the full address keeps the city and ZIP code", () => {
   expect(fullAddress("399 STATE ST - 399 State St - Unit 605, Albany, NY, 12210")).toBe("399 State St - Unit 605, Albany, NY, 12210");
   expect(fullAddress("123 N LAKE AVE")).toBe("123 N Lake Ave");
+});
+
+test.each([
+  ["200 S Pearl St, Albany, NY 12202", "200 S Pearl St, Albany, NY 12202"],
+  ["6632, Albany, NY 12206", "PO Box 6632, Albany, NY 12206"],
+  ["11-600, Albany, NY 12211", "PO Box 11-600, Albany, NY 12211"],
+  [". ., . .....", ""],
+  [null, ""],
+])("shows the mailing address %s", (address, shown) => {
+  expect(mailingAddress(address)).toBe(shown);
 });
