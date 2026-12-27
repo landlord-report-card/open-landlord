@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 from models import db, Landlord, Property, Alias, Eviction, CodeCase, CodeViolation, LandlordRedirect, Ownership
 from collections import defaultdict
 from sqlalchemy.sql import func
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, case, or_
 from sqlalchemy.exc import SQLAlchemyError
 from num2words import num2words
 import usaddress
@@ -597,11 +597,24 @@ def get_landlord_filter_criteria(search_string):
     return filter_criteria
 
 
+def best_address_first(text):
+    """Sort order for search: the address as typed, then the same house number and street, then the rest.
+
+    Without this, "441 State St" is lost among the other properties of a landlord whose company is
+    named after it. A search with no house number stays in address order.
+    """
+    parsed_address = get_address_dict(usaddress.parse(utils.replace_ordinals(text)))
+    if "AddressNumber" not in parsed_address or "StreetName" not in parsed_address:
+        return []
+    as_typed = Property.address.ilike(escape_like(utils.replace_ordinals(text)) + "%", escape="\\")
+    return [case((as_typed, 0), (get_address_filter_criteria(text), 1), else_=2)]
+
+
 def perform_search(text, max_results):
-    """Properties whose address or owner matches: (the first max_results by address, how many match in all)."""
+    """Properties whose address or owner matches: (the first max_results, how many match in all)."""
     owned_by_match = Property.group_id.in_(db.session.query(Alias.group_id).filter(get_landlord_filter_criteria(text)))
     matches = Property.query.filter(get_address_filter_criteria(text) | owned_by_match)
-    return matches.order_by(Property.address, Property.id).limit(max_results).all(), matches.count()
+    return matches.order_by(*best_address_first(text), Property.address, Property.id).limit(max_results).all(), matches.count()
 
 
 def get_unsafe_unfit_cases(group_id):
