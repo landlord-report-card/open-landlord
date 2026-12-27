@@ -33,7 +33,7 @@ export default function Faq () {
         <p>Property, permit, and code case data come from the City of Albany. Eviction filings come from Albany City Court calendars. The bottom of each page shows when the data was last updated.</p>
       </CardSection>
       <CardSection title="How do I correct something?">
-        <p>Use the link at the bottom of the landlord or property page, or email <a href="mailto:info@albanylandlord.com">info@albanylandlord.com</a>.</p>
+        <p>Email <a href="mailto:info@albanylandlord.com">info@albanylandlord.com</a>.</p>
       </CardSection>
     </PageCard>
     );

@@ -217,7 +217,7 @@ return (
           olderNote="Cases since 2017, when our ownership records start."
           none={`No code violations at other properties of ${property.owner.name} in the past year.`}
         />
-        <CorrectPage name={fullAddress(property.address)} />
+        <CorrectPage />
       </Container>
     </>
   );

@@ -286,7 +286,7 @@ export default function Landlord () {
                   {properties.length > 0 && <MapWidget properties={properties} />}
                 </Col>
               </Row>
-              <CorrectPage name={landlord.name} />
+              <CorrectPage />
             </Container>
         );
     }
@@ -324,7 +324,7 @@ export default function Landlord () {
                   />
                 </Col>
               </Row>
-              <CorrectPage name={landlord.name} />
+              <CorrectPage />
             </Container>
         </>
     );
