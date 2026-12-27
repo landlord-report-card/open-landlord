@@ -11,9 +11,25 @@ function gridSheet(grid) {
     getFormulasR1C1: () => Array.from({ length: nr }, () => Array(nc).fill('')),
     setFormulasR1C1: vals => vals.forEach((row, i) => row.forEach((v, j) => put(r + i, c + j, v))),
   });
-  return { getRange: (a, c, nr = 1, nc = 1) => typeof a === 'string'
+  return { getLastRow: () => grid.length, getRange: (a, c, nr = 1, nc = 1) => typeof a === 'string'
     ? range(1, 1, Math.max(grid.length, 1), 1) // only "A:A" is used
     : range(a, c, nr, nc) };
+}
+
+// Same result as Utilities.parseCsv for the files used here.
+function parseCsv(text) {
+  const rows = [[]]; let cell = '', quoted = false;
+  const endCell = () => { rows[rows.length - 1].push(cell); cell = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) { if (ch !== '"') cell += ch; else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+    else if (ch === '"') quoted = true;
+    else if (ch === ',') endCell();
+    else if (ch === '\n') { endCell(); rows.push([]); }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell || rows[rows.length - 1].length) endCell(); else rows.pop();
+  return rows;
 }
 
 // Court emails are dated before the current week unless a test says otherwise.
@@ -52,12 +68,12 @@ function makeEnv(threadsSpec, opts = {}) {
       getUserLabelByName: n => labels[n] ? { name: n, getThreads: () => threads.filter(t => t.labels.has(n)) } : null,
       createLabel: n => (labels[n] = true, { name: n }),
     },
-    Utilities: { sleep: ms => { now += ms; }, formatDate: realFormat },
+    Utilities: { sleep: ms => { now += ms; }, formatDate: realFormat, parseCsv },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.test' }), getScriptTimeZone: () => 'America/New_York' },
     MailApp: { sendEmail: m => sent.push(m) },
     SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: name =>
       name === 'Log' ? { appendRow: r => sheetRows.push(r), getRange: () => ({ getValues: () => sheetRows.map(r => [r[0]]) }) }
-      : name === 'Matches' ? gridSheet(matches) : null }) },
+      : name === 'Matches' ? gridSheet(matches) : null }), flush() {} },
     Drive: { Files: { create: (r, blob) => ({ id: blob.text }), remove() {} } },
     DocumentApp: { openById: id => ({ getBody: () => ({ getText: () => { now += opts.ocrMs || 0; return id; } }) }) },
     MimeType: { GOOGLE_DOCS: 'gdoc' },
@@ -343,3 +359,50 @@ assert.strictEqual(e.sent.length, 1);
 e = makeEnv([[]]); friday(e, '2026-12-26T12:00:00'); atTime(e, '2026-12-27T08:20:00'); e.ctx.remindIfCalendarsMissing();
 assert.strictEqual(e.sent.length, 0);
 console.log('20 ok: week boundary, midweek install and skipping a week');
+
+// 21. Importing matches: preview writes nothing, import changes only owner and status, a second import does nothing
+e = makeEnv([]);
+e.matches.push(['ACMELLC', 'Acme LLC', '', 'Needs review', 3, 9, 'a lead', 'Court script', 'DR', 'note'],
+  ['BETAREALTY', 'Beta Realty', 'Wrong Owner', 'Confirmed', 1, 1, '', '', '', ''],
+  ['ACMELLC', 'ACME, LLC', '', 'Needs review', 1, 1, '', '', '', '']);
+const plain = x => JSON.parse(JSON.stringify(x));
+const start21 = plain(e.matches);
+const csv21 = '\uFEFFMatch key,Landlord name,Confirmed owner,Status,Why\r\n' +
+  'ACMELLC,Acme LLC,"Acme Holdings, LLC",Confirmed,"Same ""Acme"""\r\n' +
+  'BETAREALTY,Beta Realty,Right Owner,Confirmed,\r\nOLDCASELLC,Old Case LLC,OLD CASE LLC,Confirmed,\r\nNOTTHERE,Not There,Someone,Confirmed,\r\n';
+const preview = plain(e.ctx.previewMatchImport(csv21));
+assert.deepStrictEqual(e.matches, start21, 'preview must not write');
+assert.deepStrictEqual(preview.changes.map(c => [c.row, c.oldOwner, c.newOwner]),
+  [[3, '', 'Acme Holdings, LLC'], [5, '', 'Acme Holdings, LLC'], [4, 'Wrong Owner', 'Right Owner']]);
+assert.deepStrictEqual([preview.same, preview.missing], [['Old Case LLC'], ['Not There']]);
+assert.deepStrictEqual(plain(e.ctx.applyMatchImport(csv21)), preview);
+const want21 = plain(start21);
+for (const [i, owner] of [[2, 'Acme Holdings, LLC'], [3, 'Right Owner'], [4, 'Acme Holdings, LLC']]) { want21[i][2] = owner; want21[i][3] = 'Confirmed'; }
+assert.deepStrictEqual(e.matches, want21);
+assert.strictEqual(e.ctx.applyMatchImport(csv21).changes.length, 0);
+assert.deepStrictEqual(e.matches, want21);
+console.log('21 ok: match import updates owner and status only, and can be repeated');
+
+// 22. A file that can't be trusted is refused whole
+const head22 = 'Match key,Landlord name,Confirmed owner,Status\n';
+for (const [bad, message] of [
+  ['Name,Owner\nx,y\n', /no "Match key" column/], ['', /no "Match key" column/], [head22, /no matches in it/],
+  [head22 + 'ACMELLC,Acme LLC,Right,Confirmed\nBETAREALTY,Beta,,Confirmed\n', /Entry 2 .*missing/],
+  [head22 + 'ACMELLC,Acme LLC,One,Confirmed\nACMELLC,Acme LLC,Two,Confirmed\n', /twice/],
+  [head22 + 'ACMELLC,Acme LLC,=1+1,Confirmed\n', /formula/],
+]) assert.throws(() => e.ctx.applyMatchImport(bad), message);
+assert.deepStrictEqual(e.matches, want21);
+e.ctx.LockService.getScriptLock = () => ({ tryLock: () => false });
+assert.throws(() => e.ctx.applyMatchImport(csv21), /reading court emails/);
+console.log('22 ok: bad files and a busy script change nothing');
+
+// 23. The menu opens the import box
+const menuFunctions = []; let box;
+e.ctx.HtmlService = { createHtmlOutput: html => { box = html; const o = { setWidth: () => o, setHeight: () => o }; return o; } };
+e.ctx.SpreadsheetApp.getUi = () => {
+  const m = { addItem: (label, fn) => { menuFunctions.push(fn); return m; }, addToUi() {} };
+  return { createMenu: () => m, showModalDialog() {} };
+};
+e.ctx.onOpen(); e.ctx[menuFunctions[0]]();
+assert.ok(box.includes('previewMatchImport') && box.includes('applyMatchImport'));
+console.log('23 ok: menu item opens the import box');
