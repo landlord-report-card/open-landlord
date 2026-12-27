@@ -1,11 +1,11 @@
 import React from 'react';
+import { PageCard } from './PageCard';
 
 
 export default function LoadError() {
   return (
-    <div className="main">
-      <h2>This page didn’t load</h2>
+    <PageCard title="This page didn’t load">
       <p>Please try again in a minute.</p>
-    </div>
+    </PageCard>
   );
 }

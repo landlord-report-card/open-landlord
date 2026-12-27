@@ -40,15 +40,15 @@ export default function Search() {
     }, [query]);
 
     return (
-    <div className="main">
-    <h1>Find your landlord</h1>
+    <div className="main font-typewriter">
+    <h1 className="font-handwritten">Find your landlord</h1>
     <p className="lead">Type in your address or landlord name.</p>
     <input className="form-control me-2" id="search" type="text" autoComplete="off" onChange={event => setQuery(event.target.value)} />
     <p className="mt-3" role="status">
       {status || (total > results.length && results.length > 0
         && `Showing the first ${results.length} of ${total} properties. Add a house number or more of the name to narrow it down.`)}
     </p>
-    <table className="table search-results">
+    {results.length > 0 && <table className="table search-results">
       <thead>
         <tr>
           <th scope="col">Property Address</th>
@@ -70,7 +70,7 @@ export default function Search() {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table>}
     </div>
   );
 

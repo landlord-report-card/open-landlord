@@ -15,6 +15,7 @@ const Navigationbar = () => {
 	            <Nav.Link href="/about">About</Nav.Link>
 	            <Navbar.Brand className="brand-center d-none d-lg-block d-md-block" href="/"><img src="/logo.png" alt="Albany Landlord Report Card" height="100" /></Navbar.Brand>
 	            <Nav.Link href="/action">Take Action</Nav.Link>
+	            <Nav.Link href="/faq">FAQ</Nav.Link>
 	          </Nav>
 	        </Navbar.Collapse>
 	    </Navbar>
