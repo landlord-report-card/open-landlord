@@ -8,29 +8,26 @@ export default function Faq () {
     }, []);
     return (
     <PageCard title="Frequently Asked Questions">
-      <CardSection title="What is this site for?">
-        <p>It helps current and future renters look up who owns a property, what else they own, and how often they have had code cases or filed evictions in the past year.</p>
+      <CardSection title="What can I look up?">
+        <p><a href="/">Search</a> an address or a landlord’s name to see who owns a property, what else they own, and their code violations and eviction filings.</p>
       </CardSection>
-      <CardSection title="How do I use it?">
-        <p>Type an address or a landlord’s name in the <a href="/">search box</a>. A landlord’s page shows their grade, properties, and code violations. A property’s page shows its owner, rental permit, and code violations.</p>
-      </CardSection>
-      <CardSection title="How are the grades decided?">
-        <p>By the number of code cases and eviction filings in the past year for each rental unit, compared with other landlords in the city. <a href="/about">About</a> explains the rules.</p>
+      <CardSection title="How are grades decided?">
+        <p>By code cases and eviction filings per rental unit in the past year, compared with other landlords. <a href="/about">How grading works</a></p>
       </CardSection>
       <CardSection title="Why does a landlord have no grade?">
-        <p>We only grade landlords when a city rental permit tells us how many units they rent. Some have no permit on file, and some permits don’t give a clear number.</p>
+        <p>We don’t know how many units they rent. Their city rental permit is missing, too old, or unclear.</p>
       </CardSection>
-      <CardSection title="Why does a page say “permit expired”?">
-        <p>The property’s last rental permit has run out and we have no new one on file. We keep using its unit count for 12 months.</p>
+      <CardSection title="What does “permit expired” mean?">
+        <p>The last city rental permit we found has run out. We keep using its unit count for 12 months.</p>
       </CardSection>
       <CardSection title="Why is a landlord listed under several names?">
-        <p>Some landlords own property through more than one company or name. We join names only when public records tie them together. If we got one wrong, please tell us.</p>
+        <p>Some own property through more than one company or name. We use public records to group them, and we can get it wrong.</p>
       </CardSection>
       <CardSection title="What is an LLC?">
-        <p>A limited liability company is a business that can own property in its own name. Its owners usually aren’t personally responsible for its debts, and its name may not tell you who they are.</p>
+        <p>A limited liability company. It can own property, and its name may not tell you who is behind it.</p>
       </CardSection>
       <CardSection title="Where does the information come from?">
-        <p>Property, permit, and code case data come from the City of Albany. Eviction filings come from Albany City Court calendars. The bottom of each page shows when the data was last updated.</p>
+        <p>The City of Albany, Albany City Court calendars, and New York State records.</p>
       </CardSection>
       <CardSection title="How do I correct something?">
         <p>Email <a href="mailto:info@albanylandlord.com">info@albanylandlord.com</a>.</p>
