@@ -17,9 +17,6 @@
   .card{
     background-position-y:  48px;
   }
-  h5.warning {
-    font-size: 1.2rem;
-  }
   #property-card{
     min-height: 20rem;
   }
@@ -54,6 +51,36 @@
   font-size: 1.3rem;
   letter-spacing: .1rem;
   font-family: 'Courier', monospace;
+}
+
+
+/* Keyboard focus. Bootstrap's pale blue glow is too faint to see on white. */
+:focus-visible {
+  outline: 3px solid #212529 !important;
+  outline-offset: 2px !important;
+  box-shadow: none !important;
+}
+
+main:focus-visible {
+  outline: none !important;
+}
+
+/* Bold doesn't shift the menu, because every letter in this font is the same width. */
+.nav-link:focus-visible {
+  outline: none !important;
+  color: black;
+  font-weight: 700;
+  text-decoration: underline 3px;
+  text-underline-offset: 6px;
+}
+
+.skip-link:focus {
+  display: inline-block;
+  margin: .5rem;
+}
+
+#search {
+  border-color: #6c757d;
 }
 
 
@@ -120,7 +147,14 @@
 
 .grade, .landlord-name{
   font-size: 2rem;
+}
 
+/* The page's main heading, on the same line as the text around it. */
+h1.landlord-name, h1.property-address {
+  display: inline;
+  margin: 0;
+  font-weight: inherit;
+  line-height: inherit;
 }
 
 #text::before {
@@ -176,13 +210,12 @@
 
 /* Warning */
 
-h5.warning {
+.warning {
   font-family: 'Schoolbell';
-  color: red;
+  color: #c80000;
   font-size: 1.5rem;
-}
-.warning{
-  margin-bottom: 0;
+  font-weight: 500;
+  line-height: 1.2;
 }
 
 
@@ -281,16 +314,17 @@ h5.warning {
   height: 40vh;
 }
 
+/* Each of these is at least 4.5:1 on white, so small grades stay readable. */
 .yellow-grade {
-  color:  #ffa700;
+  color: #995c00;
 }
 
 .green-grade {
-  color: #2cba00;
+  color: #1e7e00;
 }
 
 .red-grade {
-  color: #ff0000;
+  color: #c80000;
 }
 
 .transparent-background {
@@ -308,7 +342,7 @@ h5.warning {
   font-style: italic;
 }
 
-body > #root > div {
+body > #root > main {
   height: 100%;
   min-height: 90vh;
 }
@@ -340,7 +374,11 @@ body > #root > div {
 
 .ruled h2 {
   margin: 0;
+}
+
+.ruled h2, .accordion-title {
   font-size: 1.5rem;
+  font-weight: 500;
   line-height: var(--line);
 }
 
@@ -364,7 +402,7 @@ body > #root > div {
 
 
 /* Keeps the arrow at the right edge. */
-.accordion-button h2, .accordion-button h5 {
+.accordion-title, .warning {
   flex: 1;
 }
 
@@ -502,8 +540,17 @@ body > #root > div {
   color: #664d03;
 }
 
-.case-date-label {
+.case-date-label, .case-spoken-label {
   display: none;
+}
+
+/* Dark enough to read on the gray of a row under the mouse. */
+.case-table a, .rent-here a {
+  color: #0a58ca;
+}
+
+.case-table .text-danger {
+  color: #b02a37 !important;
 }
 
 /* Beside the properties, the table has less room, so its text is smaller and wraps between words. */
@@ -529,6 +576,16 @@ body > #root > div {
 @container (max-width: 700px) {
   .case-date-label {
     display: inline;
+  }
+  /* The column headings are hidden here, so screen readers need these. */
+  .case-spoken-label {
+    display: inline-block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .case-table {
     font-size: 1rem;

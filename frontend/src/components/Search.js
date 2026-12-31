@@ -3,6 +3,10 @@ import axios from "axios"
 import { fullAddress } from '../address';
 
 
+function foundText(shown, total) {
+    if (total > shown) return `Showing the first ${shown} of ${total} properties. Add a house number or more of the name to narrow it down.`;
+    return total === 1 ? "1 property found." : `${total} properties found.`;
+}
 
 export default function Search() {
     React.useEffect(() => {
@@ -42,11 +46,10 @@ export default function Search() {
     return (
     <div className="main font-typewriter">
     <h1 className="font-handwritten">Find your landlord</h1>
-    <p className="lead">Type in your address or landlord name.</p>
+    <label className="lead d-block mb-3" htmlFor="search">Type in your address or landlord name.</label>
     <input className="form-control me-2" id="search" type="text" autoComplete="off" onChange={event => setQuery(event.target.value)} />
     <p className="mt-3" role="status">
-      {status || (total > results.length && results.length > 0
-        && `Showing the first ${results.length} of ${total} properties. Add a house number or more of the name to narrow it down.`)}
+      {status || (results.length > 0 && foundText(results.length, total))}
     </p>
     {results.length > 0 && <table className="table search-results">
       <thead>

@@ -65,13 +65,13 @@ function UnsafeUnfitWarning(props) {
         <Alert variant="danger">
             <Accordion>
               <Accordion.Item className="bg-color-warning" eventKey="0">
-                <Accordion.Header><h5 className="warning">Unsafe or unfit cases in the past year</h5></Accordion.Header>
+                <Accordion.Header><span className="warning">Unsafe or unfit cases in the past year</span></Accordion.Header>
                 <Accordion.Body>
                   <span className="font-typewriter">
                   <p>The City of Albany opened these unsafe or unfit cases in the past year, while this landlord owned the property. A closed case is one the city has finished with.</p>
                   <p>Call the City of Albany Code Department to find out if the unit you're looking at is affected. <a target="_blank" rel="noreferrer" href="https://www.albanyny.gov/2038/Code-Enforcement#:~:text=Unsafe%2FUnfit%20Orders,gas%2C%20electricity%2C%20or%20heat%20utilities">Learn More</a></p>
                   <strong>Properties:</strong>
-                  <UnsafeUnfitProperties unsafeUnfit={unsafe_unfit_list} />
+                  <ul className="list-unstyled mb-0"><UnsafeUnfitProperties unsafeUnfit={unsafe_unfit_list} /></ul>
                   </span>
                 </Accordion.Body>
               </Accordion.Item>
@@ -98,7 +98,7 @@ function LandlordTitleRow(props) {
           <Row className="title-row text-center">
             <Col>
               <span className="title-label">Owner</span><br />
-              <span className="landlord-name font-handwritten">{props.landlord.name}</span>
+              <h1 className="landlord-name font-handwritten">{props.landlord.name}</h1>
             </Col>
           </Row>
         )
@@ -107,7 +107,7 @@ function LandlordTitleRow(props) {
       <Row className="title-row text-center">
         <Col sm={7}>
           <span className="title-label">Landlord</span><br />
-          <span className="landlord-name font-handwritten">{props.landlord.name}</span>
+          <h1 className="landlord-name font-handwritten">{props.landlord.name}</h1>
         </Col>
         <Col sm>
           <span className="title-label">Grade</span><br />
@@ -207,7 +207,7 @@ function PropertiesList(props) {
 function PropertyList(props) {
     return (
         <Col sm className={props.className}>
-          <h5>Properties Owned By or Associated with {props.landlord.name}:</h5>
+          <h2 className="h5">Properties Owned By or Associated with {props.landlord.name}:</h2>
           {props.properties.length > 0
             ? <ul className="list-group"><PropertiesList properties={props.properties} /></ul>
             : <p>

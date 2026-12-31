@@ -17,7 +17,7 @@ export default function TakeAction () {
     <div className="card-topics">
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">My rights as a tenant have been violated.</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">My rights as a tenant have been violated.</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                             <p><a href="https://albanyny.gov/2410/Tenant-Resources-Information">Know your rights as a renter.</a> (scroll down to 'Your Rights as a Renter'</p>
@@ -31,7 +31,7 @@ export default function TakeAction () {
 
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">I'm facing eviction.</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">I'm facing eviction.</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                             <p>For tenants facing eviction, the <strong>worst thing to do is to do nothing</strong>.&nbsp;</p>
@@ -48,7 +48,7 @@ export default function TakeAction () {
 
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">I'm behind on rent or utilities.</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">I'm behind on rent or utilities.</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                                 <p>
@@ -64,7 +64,7 @@ export default function TakeAction () {
 
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">I am interested in learning about how to form a Tenant Association in my building.</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">I am interested in learning about how to form a Tenant Association in my building.</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                          <strong>United Tenants of Albany</strong> is able to support tenants in the City of Albany who want to canvas their neighbors, hold tenant meetings, and form a Tenant Association. Tenant Associations are a
@@ -76,7 +76,7 @@ export default function TakeAction () {
 
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">I have code violations in my apartment.</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">I have code violations in my apartment.</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                                 <p>First,&nbsp; alert your landlord to anything broken or dangerous in your apartment. Make sure this is in writing. (text, e-email, certified mail)</p>
@@ -92,7 +92,7 @@ export default function TakeAction () {
 
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">I need help finding an apartment.</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">I need help finding an apartment.</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                                     <p>Finding &amp; Applying for Housing: This <em> <a href="https://www.youtube.com/watch?v=S1UKXz_3ocM">Good Neighbor School </a></em>module covers tips for&nbsp; searching for housing and getting through the rental application process.&nbsp;&nbsp;</p>
@@ -106,7 +106,7 @@ export default function TakeAction () {
 
             <Accordion>
               <Accordion.Item eventKey="0">
-                <Accordion.Header><h2 className="font-handwritten">I want to check to see if my building/apartment has a Residential Occupancy Permit (ROP).</h2></Accordion.Header>
+                <Accordion.Header><span className="accordion-title font-handwritten">I want to check to see if my building/apartment has a Residential Occupancy Permit (ROP).</span></Accordion.Header>
                 <Accordion.Body>
                 <span className="action-accordion-body">
                             <p>To check if your building has an current ROP, check the <a target="_blank" href="https://albanyny-energovpub.tylerhost.net/Apps/SelfService#/home">Self Service Portal.</a></p>

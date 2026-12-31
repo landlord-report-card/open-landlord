@@ -21,7 +21,8 @@ function MapMarkers({ properties }) {
     return (
       <>
         {properties.map(({latitude, longitude, id, address}) => (
-            <Marker key={id} position={[
+            // The property list beside the map has the same links, so the pins stay out of the Tab order.
+            <Marker key={id} alt={streetAddress(address)} keyboard={false} position={[
                 latitude, 
                 longitude
             ]}
@@ -50,6 +51,16 @@ function ShowAllPins({ properties }) {
     return null;
 }
 
+// The map takes keyboard focus so the arrow keys can move it, so a screen reader needs a name for it.
+function MapName() {
+    const map = useMap();
+    React.useEffect(() => {
+        map.getContainer().setAttribute("role", "region");
+        map.getContainer().setAttribute("aria-label", "Map");
+    }, [map]);
+    return null;
+}
+
 export function MapWidget(props) {
     const onMap = props.properties.filter(v => v.latitude !== null);
     return (
@@ -58,6 +69,7 @@ export function MapWidget(props) {
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
+          <MapName />
           <MapMarkers properties={onMap}/>
           <ShowAllPins properties={onMap}/>
         </MapContainer>
