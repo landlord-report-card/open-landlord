@@ -69,9 +69,9 @@ function ViolationsTable({ violations, showAddress, limit }) {
                 {v.case_number}
               </a>
             </td>
-            <td className="case-code">{v.code_number}</td>
+            <td className="case-code"><span className="case-spoken-label">Code </span>{v.code_number}</td>
             <td className="case-description">{v.code_description}</td>
-            <td className={"case-status" + (UNFIXED_STATUSES.includes(v.status) ? " text-danger" : "")}>{v.status}</td>
+            <td className={"case-status" + (UNFIXED_STATUSES.includes(v.status) ? " text-danger" : "")}><span className="case-spoken-label">Status </span>{v.status}</td>
             <td className="case-opened">
               <span className="case-date-label">Case opened </span>{formatCaseOpened(v.case_opened)}
               <CaseTag show={v.previous_owner} className="case-tag-owner">Previous owner</CaseTag>
@@ -141,14 +141,14 @@ export default function CodeViolations({
   return (
     <Card className="case-list mt-3 mb-4">
       <Card.Body>
-        <h5 className="property-label">{title} (Past Year)</h5>
+        <h2 className="h5 property-label">{title} (Past Year)</h2>
         {hasHistory && recent.length > 0 && <p>{note}</p>}
         {recent.length > 0
           ? <ViolationsTable violations={recent} showAddress={showAddress} limit={limit} />
           : <p>{none}</p>}
         {showOlder && (
           <>
-            <h5 className="property-label mt-4">Older {title} ({OLDEST_YEAR} to {lastOlderYear})</h5>
+            <h2 className="h5 property-label mt-4">Older {title} ({OLDEST_YEAR} to {lastOlderYear})</h2>
             {older.length > 0
               ? <><p>{olderNote}</p><ViolationsTable violations={older} showAddress={showAddress} limit={limit} /></>
               : <p>No older cases since {OLDEST_YEAR}.</p>}

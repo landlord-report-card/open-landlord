@@ -23,7 +23,7 @@ function PropertyUnsafeUnfitWarning(props) {
         <Alert variant="danger">
             <Accordion>
               <Accordion.Item className="bg-color-warning" eventKey="0">
-                <Accordion.Header><h5 className="warning">Unsafe or unfit case in the past year</h5></Accordion.Header>
+                <Accordion.Header><span className="warning">Unsafe or unfit case in the past year</span></Accordion.Header>
                 <Accordion.Body className="alert-danger">
                   <span className="font-typewriter">
                   <p>The City of Albany opened an unsafe or unfit case at this property in the past year. {props.property.unsafe_unfit_is_closed ? "The city has since closed it." : "It is still open."}</p>
@@ -183,7 +183,7 @@ return (
                 <Row className="title-row text-center">
                   <Col sm>
                     <span className="property-label">Property Address</span><br />
-                    <span className="property-address font-handwritten">{fullAddress(property.address)}</span>
+                    <h1 className="property-address font-handwritten">{fullAddress(property.address)}</h1>
                   </Col>
                 </Row>
                 <div className="card-lines property-info">

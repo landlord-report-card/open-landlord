@@ -21,8 +21,9 @@ function App() {
 
   return (
     <>
+        <a className="visually-hidden-focusable skip-link" href="#main">Skip to content</a>
         <Navigationbar />
-        <Container>
+        <Container as="main" id="main" tabIndex={-1}>
         <Routes>
           <Route path="/" element={ <Search />}/>
           <Route path="/about" element={ <About />}/>
