@@ -1,5 +1,5 @@
 import React from 'react';
-import { PageCard, CardSection } from './PageCard';
+import { CardPage, CardSection } from './PageCard';
 
 
 export default function Privacy() {
@@ -8,7 +8,7 @@ export default function Privacy() {
   }, []);
 
   return (
-    <PageCard title="Privacy">
+    <CardPage title="Privacy">
       <CardSection title="What we show">
         <p>The site shows public records about properties in Albany and who owns them: the city’s property list, rental permits and code cases, and eviction filings from Albany City Court calendars. We never show the names of tenants.</p>
         <p>If a person owns property but has no rental permit, no counted rental units, and no code case, unsafe or unfit case, or eviction filing in the past year, their page calls them an owner, leaves out their mailing address, and asks search engines not to list it.</p>
@@ -21,6 +21,6 @@ export default function Privacy() {
       <CardSection title="Corrections">
         <p>To correct a page or ask about your information, email <a href="mailto:info@albanylandlord.com">info@albanylandlord.com</a>. Please include the address of the page and what is wrong.</p>
       </CardSection>
-    </PageCard>
+    </CardPage>
   );
 }
