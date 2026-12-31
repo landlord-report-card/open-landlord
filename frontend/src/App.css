@@ -66,12 +66,17 @@ main:focus-visible {
 }
 
 /* Bold doesn't shift the menu, because every letter in this font is the same width. */
-.nav-link:focus-visible {
-  outline: none !important;
+.nav-link[aria-current="page"], .nav-link:focus-visible {
   color: black;
   font-weight: 700;
   text-decoration: underline 3px;
   text-underline-offset: 6px;
+}
+
+/* Thicker than the current page's underline, so the two can be told apart. */
+.nav-link:focus-visible {
+  outline: none !important;
+  text-decoration-thickness: 6px;
 }
 
 .skip-link:focus {
