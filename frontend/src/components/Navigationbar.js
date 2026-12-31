@@ -1,5 +1,12 @@
 import { Nav, Navbar } from "react-bootstrap";
+import { useLocation } from "react-router-dom";
 
+// Marks the page the reader is on, for the eye and for screen readers.
+function MenuLink({ href, children }) {
+	const { pathname } = useLocation();
+	const isCurrent = (pathname.replace(/\/+$/, "") || "/") === href;
+	return <Nav.Link href={href} aria-current={isCurrent ? "page" : undefined}>{children}</Nav.Link>;
+}
 
 const Navigationbar = () => {
 	return (
@@ -11,11 +18,11 @@ const Navigationbar = () => {
 	        <Navbar.Toggle aria-controls="basic-navbar-nav" />
 	        <Navbar.Collapse id="basic-navbar-nav">
 	          <Nav className="m-auto align-items-center">
-	            <Nav.Link href="/">Search</Nav.Link>
-	            <Nav.Link href="/about">About</Nav.Link>
+	            <MenuLink href="/">Search</MenuLink>
+	            <MenuLink href="/about">About</MenuLink>
 	            <Navbar.Brand className="brand-center d-none d-lg-block d-md-block" href="/"><img src="/logo.png" alt="Albany Landlord Report Card" height="100" /></Navbar.Brand>
-	            <Nav.Link href="/action">Take Action</Nav.Link>
-	            <Nav.Link href="/faq">FAQ</Nav.Link>
+	            <MenuLink href="/action">Take Action</MenuLink>
+	            <MenuLink href="/faq">FAQ</MenuLink>
 	          </Nav>
 	        </Navbar.Collapse>
 	    </Navbar>
