@@ -1,9 +1,8 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import Container from 'react-bootstrap/Container';
 import Search from './components/Search'
 import About from './components/About'
 import Faq from './components/Faq'
-import Top from './components/Top'
 import Privacy from './components/Privacy'
 import NotFound from './components/NotFound'
 import TakeAction from './components/TakeAction'
@@ -28,7 +27,8 @@ function App() {
           <Route path="/" element={ <Search />}/>
           <Route path="/about" element={ <About />}/>
           <Route path="/faq" element={ <Faq />}/>
-          <Route path="/top" element={ <Top />}/>
+          {/* The ranked list is hidden. To bring it back, import ./components/Top and use <Top /> here. */}
+          <Route path="/top" element={ <Navigate to="/" replace />}/>
           <Route path="/action" element={ <TakeAction />}/>
           <Route path="/landlord/:id" element={<Landlord />} />
           <Route path="/property/:id" element={<Property />} />
