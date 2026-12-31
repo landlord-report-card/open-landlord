@@ -1,5 +1,5 @@
 import React from 'react';
-import { PageCard, CardSection } from './PageCard';
+import { CardPage, CardSection } from './PageCard';
 
 
 export default function About () {
@@ -7,7 +7,7 @@ export default function About () {
         document.title = "About";
     }, []);
     return (
-        <PageCard title="About">
+        <CardPage title="About">
           <CardSection title="Who we are">
             <p>Albany Landlord Report Card, Inc. is a volunteer-run nonprofit that helps Albany tenants use public records about landlords. Our <a target="_blank" rel="noreferrer" href="https://github.com/landlord-report-card/open-landlord">code</a> is public.</p>
           </CardSection>
@@ -24,6 +24,6 @@ export default function About () {
           <CardSection title="Donate">
             <p><a href="https://www.paypal.com/donate/?hosted_button_id=USWP65CXAZC3Q">Donate with PayPal</a>. Donations are not currently tax deductible.</p>
           </CardSection>
-        </PageCard>
+        </CardPage>
     );
 }

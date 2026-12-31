@@ -331,11 +331,6 @@ h1.landlord-name, h1.property-address {
   background-color: transparent !important;
 }
 
-.action-accordion-body {
-  font-weight: 400;
-  font-family: 'Courier', monospace;
-}
-
 
 .disclaimer-box {
   font-size: 12px;
@@ -354,49 +349,63 @@ body > #root > main {
   margin-bottom: 1.5rem;
 }
 
-.page-card h1 {
+.page-title {
+  margin: 0 0 1rem;
+  font-size: 2.5rem;
+}
+
+.page-card .title-row {
   margin: 0;
-  padding: .5rem 1rem;
+  padding: .5rem 1.25rem;
+  /* Keeps the white background inside the card's rounded corners. */
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+.page-card h1 {
   font-size: 2rem;
 }
 
-.ruled {
-  padding: var(--line) 1.25rem;
+.page-card .card-body, .page-card .accordion, .page-card .accordion-item {
+  border-radius: inherit;
 }
 
-.ruled p, .ruled section, .ruled .accordion {
+.ruled {
+  padding: 0 1.25rem var(--line);
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
+.ruled p {
   margin-bottom: var(--line);
 }
 
-.ruled > :last-child, .ruled section > :last-child, .card-topics .accordion:last-child {
+.ruled > :last-child {
   margin-bottom: 0;
 }
 
-.ruled h2 {
-  margin: 0;
-}
-
-.ruled h2, .accordion-title {
+h2.title-row, .accordion-title {
   font-size: 1.5rem;
   font-weight: 500;
-  line-height: var(--line);
+  line-height: var(--line, 1.75rem);
 }
 
 .ruled a {
   overflow-wrap: anywhere;
 }
 
-.ruled .accordion-item, .ruled .accordion-collapse, .ruled .accordion-button {
+.page-card .accordion-item, .page-card .accordion-collapse, .page-card .accordion-button {
   border: 0;
   background-color: transparent;
 }
 
-.ruled .accordion-button:not(:focus-visible) {
+.page-card .accordion-button:not(:focus-visible) {
   box-shadow: none;
 }
 
-.ruled .accordion-body {
-  padding: 0;
+.page-card .accordion-body {
+  padding: 0 1.25rem var(--line);
+  font-weight: 400;
   font-family: 'Courier', monospace;
 }
 

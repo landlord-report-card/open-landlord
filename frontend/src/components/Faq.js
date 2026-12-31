@@ -1,5 +1,5 @@
 import React from 'react';
-import { PageCard, CardSection } from './PageCard';
+import { CardPage, CardSection } from './PageCard';
 
 
 export default function Faq () {
@@ -7,7 +7,7 @@ export default function Faq () {
         document.title = "FAQ";
     }, []);
     return (
-    <PageCard title="Frequently Asked Questions">
+    <CardPage title="Frequently Asked Questions">
       <CardSection title="What can I look up?">
         <p><a href="/">Search</a> an address or a landlord’s name to see who owns a property, what else they own, and their code violations and eviction filings.</p>
       </CardSection>
@@ -32,6 +32,6 @@ export default function Faq () {
       <CardSection title="How do I correct something?">
         <p>Email <a href="mailto:info@albanylandlord.com">info@albanylandlord.com</a>.</p>
       </CardSection>
-    </PageCard>
+    </CardPage>
     );
 }
